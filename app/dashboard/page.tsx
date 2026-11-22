@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 
 interface Meeting {
@@ -103,6 +103,7 @@ interface TranslationStrings {
   alertDeleteError: string;
   paySlipBtn: string;
   unpaidAlertText: string;
+  payToUnlockBtn: string;
 }
 
 const translations: Record<"si" | "en" | "ta", TranslationStrings> = {
@@ -181,7 +182,8 @@ const translations: Record<"si" | "en" | "ta", TranslationStrings> = {
     alertDeleteSuccess: "✅ Recording එක සාර්ථකව මකා දමන ලදී!",
     alertDeleteError: "❌ Recording එක මකා දැමීමට නොහැකි විය.",
     paySlipBtn: "💳 Pay / Upload Slip",
-    unpaidAlertText: "⚠️ ඔබගේ ගිණුම UNPAID තත්ත්වයේ පවතී. අඛණ්ඩව පන්ති පැවැත්වීමට කරුණාකර Bank Slip එක Upload කරන්න."
+    unpaidAlertText: "⚠️ ඔබගේ ගිණුම UNPAID තත්ත්වයේ පවතී. අඛණ්ඩව පන්ති පැවැත්වීමට කරුණාකර Bank Slip එක Upload කරන්න.",
+    payToUnlockBtn: "🔒 Pay to Unlock"
   },
   en: {
     welcome: "Welcome",
@@ -258,7 +260,8 @@ const translations: Record<"si" | "en" | "ta", TranslationStrings> = {
     alertDeleteSuccess: "✅ Recording deleted successfully!",
     alertDeleteError: "❌ Failed to delete recording.",
     paySlipBtn: "💳 Pay / Upload Slip",
-    unpaidAlertText: "⚠️ Your account is currently UNPAID. Please upload a bank slip to continue classes."
+    unpaidAlertText: "⚠️ Your account is currently UNPAID. Please upload a bank slip to continue classes.",
+    payToUnlockBtn: "🔒 Pay to Unlock"
   },
   ta: {
     welcome: "வணக்கம்",
@@ -335,7 +338,8 @@ const translations: Record<"si" | "en" | "ta", TranslationStrings> = {
     alertDeleteSuccess: "✅ பதிவு வெற்றிகரமாக நீக்கப்பட்டது!",
     alertDeleteError: "❌ பதிவை நீக்க முடியவில்லை.",
     paySlipBtn: "💳 Pay / Upload Slip",
-    unpaidAlertText: "⚠️ உங்கள் கணக்கு செலுத்தப்படாத நிலையில் உள்ளது. ரசீதை பதிவேற்றவும்."
+    unpaidAlertText: "⚠️ உங்கள் கணக்கு செலுத்தப்படாத நிலையில் உள்ளது. ரசீதை பதிவேற்றவும்.",
+    payToUnlockBtn: "🔒 Pay to Unlock"
   }
 };
 
@@ -369,8 +373,45 @@ export default function DashboardPage() {
   const [muteOnEntry, setMuteOnEntry] = useState(true);
   const [autoRecording, setAutoRecording] = useState<"none" | "cloud" | "local">("none");
   const [formLoading, setFormLoading] = useState(false);
-  const [startingClassKey, setStartingClassKey] = useState<string | null>(null);
-  const [checkingCopyBtnKey, setCheckingCopyBtnKey] = useState<string | null>(null);
+
+  const lastStatusSyncRef = useRef<number>(0);
+
+  // 🛡️ SILENT BACKGROUND PAID/UNPAID SYNC (5s Timeout, 10s Throttle — UI කිසිදා හිර නොවේ)
+  const syncPaymentStatusSilently = useCallback(async (id: string, force = false) => {
+    if (!id) return;
+    const now = Date.now();
+    if (!force && now - lastStatusSyncRef.current < 10000) return;
+    lastStatusSyncRef.current = now;
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+
+    try {
+      const res = await fetch(
+        `/api/teacher/data?teacher_id=${encodeURIComponent(id)}&check_status_only=1&t=${now}`,
+        {
+          cache: "no-store",
+          signal: controller.signal,
+          headers: {
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache"
+          }
+        }
+      );
+
+      if (res.ok) {
+        const data = await res.json();
+        const liveStatus = String(data.paymentStatus || "").trim();
+        if (liveStatus) {
+          setPaymentStatus(liveStatus);
+        }
+      }
+    } catch {
+      // Silent background sync — network slow/timeout වුවද UI එකට බාධා නොකරයි
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }, []);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -424,77 +465,66 @@ export default function DashboardPage() {
     }
   }, [router]);
 
+  // 🔄 පරණ Tab එකකට නැවත ආ විට සහ සෑම විනාඩි 2කට වරක්ම පිටුපසින් Status Sync වීම
+  useEffect(() => {
+    if (!teacherId) return;
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        syncPaymentStatusSilently(teacherId);
+      }
+    };
+
+    const handleWindowFocus = () => {
+      syncPaymentStatusSilently(teacherId);
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleWindowFocus);
+
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        syncPaymentStatusSilently(teacherId, true);
+      }
+    }, 120000);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleWindowFocus);
+      clearInterval(intervalId);
+    };
+  }, [teacherId, syncPaymentStatusSilently]);
+
+  const handleTabChange = (nextTab: "home" | "schedule" | "planned" | "recordings") => {
+    setActiveTab(nextTab);
+    if (teacherId) {
+      syncPaymentStatusSilently(teacherId);
+    }
+  };
+
   const handleLangChange = (newLang: "si" | "en" | "ta") => {
     setLang(newLang);
     localStorage.setItem("app_lang", newLang);
   };
 
   const t = translations[lang];
+  const isUnpaid = paymentStatus.trim().toUpperCase() !== "PAID";
 
   const handleGoToPay = () => {
-    router.push(`/pay?id=${teacherId}`);
+    router.push(`/pay?id=${encodeURIComponent(teacherId)}`);
   };
 
-  // 🛡️ REAL-TIME GOOGLE SHEET PAID/UNPAID VERIFICATION
-  const verifyLivePaidStatus = async (): Promise<boolean> => {
-    if (!teacherId) return false;
-    try {
-      const res = await fetch(
-        `/api/teacher/data?teacher_id=${encodeURIComponent(teacherId)}&check_status_only=1&t=${Date.now()}`,
-        {
-          cache: "no-store",
-          headers: {
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            "Pragma": "no-cache"
-          }
-        }
-      );
-
-      if (res.ok) {
-        const data = await res.json();
-        const liveStatus = String(data.paymentStatus || "").trim();
-        if (liveStatus) {
-          setPaymentStatus(liveStatus);
-        }
-
-        if (liveStatus.toUpperCase() === "PAID") {
-          return true;
-        }
-
-        const confirmMsg =
-          lang === "si"
-            ? "🚫 ඔබගේ ගිණුම දැනට UNPAID (කාලය ඉකුත් වී) තත්ත්වයේ පවතී!\n\nපන්ති සෑදීමට, පන්ති ආරම්භ කිරීමට (Start Class) හෝ Recording Links ලබාගැනීමට කරුණාකර ගෙවීම් සිදු කර Bank Slip එක Upload කරන්න.\n\n👉 දැන්ම Payment පිටුවට යාමට OK ඔබන්න."
-            : lang === "ta"
-            ? "🚫 உங்கள் கணக்கு தற்போது UNPAID நிலையில் உள்ளது!\n\nவகுப்புகளை உருவாக்க, தொடங்க அல்லது பதிவுகளை நகலெடுக்க வங்கி ரசீதை பதிவேற்றவும்.\n\n👉 இப்போது Payment பக்கத்திற்குச் செல்ல OK அழுத்தவும்."
-            : "🚫 Your account is currently UNPAID!\n\nPlease upload your Bank Slip to create classes, start classes, or copy recording links.\n\n👉 Click OK to go to the Payment page now.";
-
-        if (confirm(confirmMsg)) {
-          router.push(`/pay?id=${encodeURIComponent(teacherId)}`);
-        }
-        return false;
-      }
-    } catch (err) {
-      console.error("Live payment check error:", err);
+  const handleCopyRecordingLink = (rawUrl: string) => {
+    if (isUnpaid) {
+      handleGoToPay();
+      return;
     }
 
-    if (paymentStatus.toUpperCase() !== "PAID") {
-      alert(t.unpaidAlertText);
-      return false;
-    }
-    return true;
-  };
-
-  const handleCopyRecordingLink = async (rawUrl: string, btnKey: string) => {
-    setCheckingCopyBtnKey(btnKey);
-    try {
-      const isPaidNow = await verifyLivePaidStatus();
-      if (!isPaidNow) return;
-
-      await navigator.clipboard.writeText(rawUrl.trim());
+    navigator.clipboard.writeText(rawUrl.trim()).then(() => {
       alert(t.alertCopyVideoSuccess);
-    } finally {
-      setCheckingCopyBtnKey(null);
-    }
+    }).catch(() => {
+      alert(t.alertCopyVideoSuccess);
+    });
   };
 
   const getMeetingPasscode = (item: Meeting) => {
@@ -582,40 +612,35 @@ export default function DashboardPage() {
     return id;
   };
 
-  const handleStartClass = async (item: Meeting, btnKey: string) => {
-    setStartingClassKey(btnKey);
-    try {
-      // 🛡️ Start Class click කරන මොහොතේම Google Sheet එකෙන් Paid/Unpaid තත්ත්වය සජීවීව පරීක්ෂා කිරීම
-      const isPaidNow = await verifyLivePaidStatus();
-      if (!isPaidNow) {
-        return;
-      }
-
-      const startTimeMs = parseDateTimeToTimestamp(item);
-      const durationMin = parseInt(String(item.duration || "120").replace(/\D/g, ""), 10) || 120;
-      const endTimeMs = startTimeMs + (durationMin * 60 * 1000);
-      const nowMs = Date.now();
-      const ONE_HOUR_MS = 60 * 60 * 1000;
-
-      const earliestAllowed = startTimeMs - ONE_HOUR_MS;
-      const latestAllowed = endTimeMs;
-
-      if (nowMs < earliestAllowed) {
-        alert("⏰ මෙම පන්තිය ආරම්භ කිරීමට තවමත් වේලාව පැමිණ නැත.\n\nපන්තිය ආරම්භ කළ හැක්කේ නියමිත වේලාවට පැයකට පෙර සිට පමණි.");
-        return;
-      }
-
-      if (nowMs > latestAllowed) {
-        alert("🚫 මෙම පන්තියේ සක්‍රීය කාල රාමුව (Time Frame) ඉක්මවා ඇත (Expired Class).\n\nවෙන් කළ කාලය අවසන් වී ඇති බැවින් මෙම පන්තිය ආරම්භ කළ නොහැක. කරුණාකර අලුතෙන් Class එකක් Schedule කරගන්න.");
-        return;
-      }
-
-      const cleanZoomId = item.zoom_id ? item.zoom_id.toString().replace(/\D/g, "") : item.meeting_id_row;
-      const startUrl = `https://n8n.epanthiya.com/webhook/start-zoom-class?meeting_id=${cleanZoomId}`;
-      window.open(startUrl, "_blank");
-    } finally {
-      setStartingClassKey(null);
+  // ⚡ ZERO-DELAY START CLASS (Popup Blocker ගැටලු කිසිවක් නැත)
+  const handleStartClass = (item: Meeting) => {
+    if (isUnpaid) {
+      handleGoToPay();
+      return;
     }
+
+    const startTimeMs = parseDateTimeToTimestamp(item);
+    const durationMin = parseInt(String(item.duration || "120").replace(/\D/g, ""), 10) || 120;
+    const endTimeMs = startTimeMs + (durationMin * 60 * 1000);
+    const nowMs = Date.now();
+    const ONE_HOUR_MS = 60 * 60 * 1000;
+
+    const earliestAllowed = startTimeMs - ONE_HOUR_MS;
+    const latestAllowed = endTimeMs;
+
+    if (nowMs < earliestAllowed) {
+      alert("⏰ මෙම පන්තිය ආරම්භ කිරීමට තවමත් වේලාව පැමිණ නැත.\n\nපන්තිය ආරම්භ කළ හැක්කේ නියමිත වේලාවට පැයකට පෙර සිට පමණි.");
+      return;
+    }
+
+    if (nowMs > latestAllowed) {
+      alert("🚫 මෙම පන්තියේ සක්‍රීය කාල රාමුව (Time Frame) ඉක්මවා ඇත (Expired Class).\n\nවෙන් කළ කාලය අවසන් වී ඇති බැවින් මෙම පන්තිය ආරම්භ කළ නොහැක. කරුණාකර අලුතෙන් Class එකක් Schedule කරගන්න.");
+      return;
+    }
+
+    const cleanZoomId = item.zoom_id ? item.zoom_id.toString().replace(/\D/g, "") : item.meeting_id_row;
+    const startUrl = `https://n8n.epanthiya.com/webhook/start-zoom-class?meeting_id=${cleanZoomId}`;
+    window.open(startUrl, "_blank", "noopener,noreferrer");
   };
 
   const handleDeleteRecording = async (rec: Recording) => {
@@ -735,7 +760,8 @@ export default function DashboardPage() {
         }
 
         const rawPayStatus = String(data.paymentStatus || data.payment_status || data.PaymentStatus || "Paid").trim();
-        setPaymentStatus(rawPayStatus);
+        setPaymentStatus(rawPayStatus || "Paid");
+        lastStatusSyncRef.current = Date.now();
 
         if (data.expiryDate || data.expiry_date || data.paymentDate || data.daysRemaining) {
           if (data.daysRemaining !== undefined) {
@@ -770,13 +796,13 @@ export default function DashboardPage() {
 
   const handleCreateClass = async (e: React.FormEvent) => {
     e.preventDefault();
-    setFormLoading(true);
 
-    const isPaidNow = await verifyLivePaidStatus();
-    if (!isPaidNow) {
-      setFormLoading(false);
+    if (isUnpaid) {
+      handleGoToPay();
       return;
     }
+
+    setFormLoading(true);
 
     const formattedTime = `${selectedHour}:${selectedMinute} ${selectedAmPm}`;
 
@@ -821,12 +847,17 @@ export default function DashboardPage() {
         fetchTeacherData(teacherId);
         setActiveTab("planned");
       } else {
-        const waMessage = encodeURIComponent(`Hi Digimart! මම (Teacher ID: ${teacherId}, Name: ${teacherName}) මගේ Zoom Package එක Dual Host හෝ ඊට වැඩි එකකට Upgrade කරගන්න කැමතියි. විස්තර ලබා දෙන්න.`);
-        const waUrl = `https://wa.me/94750204252?text=${waMessage}`;
+        const errMsg = String(data.message || "");
+        if (errMsg.includes("ERR_ALL_BUSY")) {
+          alert(t.alertAllBusyError);
+        } else {
+          const waMessage = encodeURIComponent(`Hi Digimart! මම (Teacher ID: ${teacherId}, Name: ${teacherName}) මගේ Zoom Package එක Dual Host හෝ ඊට වැඩි එකකට Upgrade කරගන්න කැමතියි. විස්තර ලබා දෙන්න.`);
+          const waUrl = `https://wa.me/94750204252?text=${waMessage}`;
 
-        const goToWhatsApp = confirm(`${t.alertHostLimitError}\n\n${t.whatsappConfirm}`);
-        if (goToWhatsApp) {
-          window.open(waUrl, "_blank");
+          const goToWhatsApp = confirm(`${t.alertHostLimitError}\n\n${t.whatsappConfirm}`);
+          if (goToWhatsApp) {
+            window.open(waUrl, "_blank");
+          }
         }
       }
     } catch (error: any) {
@@ -886,8 +917,6 @@ export default function DashboardPage() {
       </div>
     );
   }
-
-  const isUnpaid = paymentStatus.toUpperCase() === "UNPAID";
 
   return (
     <div className="min-h-screen bg-[#070b19] text-white font-sans p-3 sm:p-4 md:p-6 selection:bg-blue-600/30">
@@ -981,7 +1010,7 @@ export default function DashboardPage() {
         {/* TABS NAVIGATION HEADER */}
         <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-slate-900 scrollbar-none -mx-3 px-3 sm:mx-0 sm:px-0">
           <button
-            onClick={() => setActiveTab("home")}
+            onClick={() => handleTabChange("home")}
             className={`px-4 sm:px-5 py-2 sm:py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === "home"
                 ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20"
@@ -992,7 +1021,7 @@ export default function DashboardPage() {
           </button>
 
           <button
-            onClick={() => setActiveTab("schedule")}
+            onClick={() => handleTabChange("schedule")}
             className={`px-4 sm:px-5 py-2 sm:py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === "schedule"
                 ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20"
@@ -1003,7 +1032,7 @@ export default function DashboardPage() {
           </button>
 
           <button
-            onClick={() => setActiveTab("planned")}
+            onClick={() => handleTabChange("planned")}
             className={`px-4 sm:px-5 py-2 sm:py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap relative cursor-pointer ${
               activeTab === "planned"
                 ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20"
@@ -1017,7 +1046,7 @@ export default function DashboardPage() {
           </button>
 
           <button
-            onClick={() => setActiveTab("recordings")}
+            onClick={() => handleTabChange("recordings")}
             className={`px-4 sm:px-5 py-2 sm:py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap relative cursor-pointer ${
               activeTab === "recordings"
                 ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20"
@@ -1161,7 +1190,7 @@ export default function DashboardPage() {
                 <p className="text-[11px] sm:text-xs text-gray-500 mt-0.5">{t.scheduleSub}</p>
               </div>
               <button
-                onClick={() => setActiveTab("schedule")}
+                onClick={() => handleTabChange("schedule")}
                 className="w-full sm:w-auto px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl transition-all shadow-lg shadow-blue-600/20 text-center cursor-pointer"
               >
                 {t.scheduleNowBtn}
@@ -1307,13 +1336,23 @@ export default function DashboardPage() {
                 </label>
               </div>
 
-              <button
-                type="submit"
-                disabled={formLoading}
-                className="w-full py-3 sm:py-3.5 mt-3 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-800 rounded-xl text-xs font-bold tracking-wide transition-all shadow-lg shadow-blue-500/10 flex items-center justify-center gap-2 cursor-pointer"
-              >
-                {formLoading ? t.creatingBtn : t.createBtn}
-              </button>
+              {isUnpaid ? (
+                <button
+                  type="button"
+                  onClick={handleGoToPay}
+                  className="w-full py-3 sm:py-3.5 mt-3 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold tracking-wide transition-all shadow-lg shadow-rose-600/20 flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {t.payToUnlockBtn}
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={formLoading}
+                  className="w-full py-3 sm:py-3.5 mt-3 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-800 rounded-xl text-xs font-bold tracking-wide transition-all shadow-lg shadow-blue-500/10 flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {formLoading ? t.creatingBtn : t.createBtn}
+                </button>
+              )}
             </form>
           </div>
         )}
@@ -1329,7 +1368,7 @@ export default function DashboardPage() {
               <div className="p-8 sm:p-12 border border-dashed border-slate-800 rounded-2xl text-center text-gray-500 text-xs">
                 <p>{t.noPlannedClasses}</p>
                 <button
-                  onClick={() => setActiveTab("schedule")}
+                  onClick={() => handleTabChange("schedule")}
                   className="mt-4 px-4 py-2 bg-blue-600 text-white rounded-xl text-xs font-bold cursor-pointer"
                 >
                   {t.scheduleFirstBtn}
@@ -1349,8 +1388,6 @@ export default function DashboardPage() {
                   const endTimeMs = startTimeMs + (durationMin * 60 * 1000);
                   const nowMs = Date.now();
                   const isTimeExpired = nowMs > endTimeMs;
-                  const btnKey = `sc-${idx}`;
-                  const isStarting = startingClassKey === btnKey;
 
                   return (
                     <div key={idx} className="bg-[#0b132b]/60 border border-slate-900 p-4 sm:p-5 rounded-2xl space-y-3.5 shadow-sm relative hover:border-slate-800 transition-colors flex flex-col justify-between">
@@ -1391,13 +1428,21 @@ export default function DashboardPage() {
                           </div>
                         ) : rawStatus === "EARLY_ENDED" ? (
                           <div className="space-y-2">
-                            <button
-                              disabled={isStarting}
-                              onClick={() => handleStartClass(item, btnKey)}
-                              className="w-full py-2 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-700 border border-slate-800 text-white rounded-xl text-[10px] font-bold transition-colors text-center cursor-pointer"
-                            >
-                              {isStarting ? "⏳ Checking..." : t.startClassBtn}
-                            </button>
+                            {isUnpaid ? (
+                              <button
+                                onClick={handleGoToPay}
+                                className="w-full py-2 bg-rose-950/80 hover:bg-rose-900 border border-rose-700/70 text-rose-300 rounded-xl text-[10px] font-bold transition-colors text-center cursor-pointer"
+                              >
+                                {t.payToUnlockBtn}
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => handleStartClass(item)}
+                                className="w-full py-2 bg-slate-900 hover:bg-slate-800 border border-slate-800 text-white rounded-xl text-[10px] font-bold transition-colors text-center cursor-pointer"
+                              >
+                                {t.startClassBtn}
+                              </button>
+                            )}
                             <button
                               onClick={() => handleMarkAsCompleted(item)}
                               className="w-full py-1.5 bg-emerald-950/30 hover:bg-emerald-900/50 border border-emerald-900/40 text-emerald-400 text-[10px] font-bold rounded-xl transition-all text-center cursor-pointer"
@@ -1426,13 +1471,21 @@ export default function DashboardPage() {
                         ) : (
                           <div className="space-y-2">
                             <div className="grid grid-cols-2 gap-2">
-                              <button
-                                disabled={isStarting}
-                                onClick={() => handleStartClass(item, btnKey)}
-                                className="py-2 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-700 border border-slate-800 rounded-xl text-[10px] font-bold transition-colors text-center block text-white w-full cursor-pointer"
-                              >
-                                {isStarting ? "⏳ Checking..." : t.startClassBtn}
-                              </button>
+                              {isUnpaid ? (
+                                <button
+                                  onClick={handleGoToPay}
+                                  className="py-2 bg-rose-950/80 hover:bg-rose-900 border border-rose-700/70 rounded-xl text-[10px] font-bold transition-colors text-center block text-rose-300 w-full cursor-pointer"
+                                >
+                                  {t.payToUnlockBtn}
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={() => handleStartClass(item)}
+                                  className="py-2 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-[10px] font-bold transition-colors text-center block text-white w-full cursor-pointer"
+                                >
+                                  {t.startClassBtn}
+                                </button>
+                              )}
 
                               <button
                                 onClick={() => {
@@ -1501,22 +1554,24 @@ export default function DashboardPage() {
                       <h4 className="text-xs font-bold text-slate-200">{rec.title}</h4>
                       <div className="flex flex-col gap-2 pt-1">
                         <div className="flex flex-wrap gap-2">
-                          {rec.link.split(/\r?\n+/).filter(url => url.trim() !== '').map((url, urlIndex, array) => {
-                            const btnKey = `m-${idx}-${urlIndex}`;
-                            const isChecking = checkingCopyBtnKey === btnKey;
-                            return (
+                          {isUnpaid ? (
+                            <button
+                              onClick={handleGoToPay}
+                              className="flex-1 py-2 bg-rose-950/80 hover:bg-rose-900 border border-rose-700/70 text-rose-300 rounded-xl font-bold text-[11px] transition-colors text-center cursor-pointer"
+                            >
+                              {t.payToUnlockBtn}
+                            </button>
+                          ) : (
+                            rec.link.split(/\r?\n+/).filter(url => url.trim() !== '').map((url, urlIndex, array) => (
                               <button
                                 key={urlIndex}
-                                disabled={isChecking}
-                                onClick={() => handleCopyRecordingLink(url, btnKey)}
-                                className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 text-white rounded-xl font-bold text-[11px] transition-colors text-center cursor-pointer min-w-[120px]"
+                                onClick={() => handleCopyRecordingLink(url)}
+                                className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold text-[11px] transition-colors text-center cursor-pointer min-w-[120px]"
                               >
-                                {isChecking
-                                  ? "⏳ Checking..."
-                                  : `${t.copyLinkBtn} ${array.length > 1 ? `(Part ${urlIndex + 1})` : ""}`}
+                                {t.copyLinkBtn} {array.length > 1 ? `(Part ${urlIndex + 1})` : ""}
                               </button>
-                            );
-                          })}
+                            ))
+                          )}
                         </div>
                         <button
                           onClick={() => handleDeleteRecording(rec)}
@@ -1545,22 +1600,24 @@ export default function DashboardPage() {
                           <td className="p-4 font-mono text-gray-400" suppressHydrationWarning>{rec.date}</td>
                           <td className="p-4 font-bold text-slate-200" suppressHydrationWarning>{rec.title}</td>
                           <td className="p-4 text-right flex flex-wrap items-center justify-end gap-2" suppressHydrationWarning>
-                            {rec.link.split(/\r?\n+/).filter(url => url.trim() !== '').map((url, urlIndex, array) => {
-                              const btnKey = `d-${idx}-${urlIndex}`;
-                              const isChecking = checkingCopyBtnKey === btnKey;
-                              return (
+                            {isUnpaid ? (
+                              <button
+                                onClick={handleGoToPay}
+                                className="px-3 py-1.5 bg-rose-950/80 hover:bg-rose-900 border border-rose-700/70 text-rose-300 rounded-lg font-bold text-[10px] transition-colors cursor-pointer"
+                              >
+                                {t.payToUnlockBtn}
+                              </button>
+                            ) : (
+                              rec.link.split(/\r?\n+/).filter(url => url.trim() !== '').map((url, urlIndex, array) => (
                                 <button
                                   key={urlIndex}
-                                  disabled={isChecking}
-                                  onClick={() => handleCopyRecordingLink(url, btnKey)}
-                                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 text-white rounded-lg font-bold text-[10px] transition-colors cursor-pointer"
+                                  onClick={() => handleCopyRecordingLink(url)}
+                                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold text-[10px] transition-colors cursor-pointer"
                                 >
-                                  {isChecking
-                                    ? "⏳ Checking..."
-                                    : `${t.copyLinkBtn} ${array.length > 1 ? `(Part ${urlIndex + 1})` : ""}`}
+                                  {t.copyLinkBtn} {array.length > 1 ? `(Part ${urlIndex + 1})` : ""}
                                 </button>
-                              );
-                            })}
+                              ))
+                            )}
                             <button
                               onClick={() => handleDeleteRecording(rec)}
                               className="px-3 py-1.5 bg-rose-950/60 hover:bg-rose-900 border border-rose-900/50 text-rose-400 rounded-lg font-bold text-[10px] transition-colors cursor-pointer"
