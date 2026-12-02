@@ -439,18 +439,28 @@ export default function AdminPoolPage() {
 
     const directPayLink = `https://lms.epanthiya.com/pay?id=${teacherId}`;
 
+    const idMatch = String(teacherId).match(/\d+/);
+    const numericTeacherId = idMatch ? parseInt(idMatch[0], 10) : 0;
+    const isStandardPriceTier = numericTeacherId > 562;
+
+    const pricingSection = isStandardPriceTier
+      ? `📦 *Renewal Packages:*
+• 15 Days Extension: *LKR 700*
+• 30 Days Extension: *LKR 1,400*`
+      : `🎁 *අප සමඟ රැඳී සිටින ගුරුභවතුන්ට සුවිශේෂී මිල අඩු කිරීමක්!* 🎉
+Digimart LMS සමඟ අඛණ්ඩව රැඳී සිටින ඔබ වෙනුවෙන්ම, අපගේ සාමාන්‍ය Renewal පැකේජ මිල ගණන් **විශේෂ සහන මිලක් දක්වා අඩු කිරීමට** අපි තීරණය කළෙමු! (විශේෂ Promo Packages යටතේ සේවාව ලබාගත් ගුරුභවතුන්ටද තමන්ගේ එම සහන මිල ගණන් යටතේම කිසිදු මිල වැඩිවීමකින් තොරව Renewal කරගත හැක.)
+
+🔥 *Special Loyalty Renewal Packages (නව අඩු කළ මිල):*
+• 15 Days Extension: ~LKR 700~ ➔ *LKR 500 පමණයි!* (රු. 200ක ඉතිරියක්)
+• 30 Days Extension: ~LKR 1,400~ ➔ *LKR 1,000 පමණයි!* (රු. 400ක ඉතිරියක්)`;
+
     const reminderMsg = `👋 *Hi ${teacherName}!* (Teacher ID: ${teacherId})
 
 🔔 *Digimart LMS - Package Renewal Reminder*
 
 ඔබගේ Digimart LMS සේවාව ${daysText} පවතින බැවින්, Zoom Classes බාධාවකින් තොරව කරගෙන යාමට පහත විස්තර අනුව Renewal එක සිදු කරගන්න.
 
-🎁 *අප සමඟ රැඳී සිටින ගුරුභවතුන්ට සුවිශේෂී මිල අඩු කිරීමක්!* 🎉
-Digimart LMS සමඟ අඛණ්ඩව රැඳී සිටින ඔබ වෙනුවෙන්ම, අපගේ සාමාන්‍ය Renewal පැකේජ මිල ගණන් **විශේෂ සහන මිලක් දක්වා අඩු කිරීමට** අපි තීරණය කළෙමු! (විශේෂ Promo Packages යටතේ සේවාව ලබාගත් ගුරුභවතුන්ටද තමන්ගේ එම සහන මිල ගණන් යටතේම කිසිදු මිල වැඩිවීමකින් තොරව Renewal කරගත හැක.)
-
-🔥 *Special Loyalty Renewal Packages (නව අඩු කළ මිල):*
-• 15 Days Extension: ~LKR 700~ ➔ *LKR 500 පමණයි!* (රු. 200ක ඉතිරියක්)
-• 30 Days Extension: ~LKR 1,400~ ➔ *LKR 1,000 පමණයි!* (රු. 400ක ඉතිරියක්)
+${pricingSection}
 
 🏛️ *Bank Details (Bank Transfer / Deposit):*
 • Bank: *Sampath Bank*
