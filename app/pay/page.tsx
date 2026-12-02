@@ -74,14 +74,18 @@ function PayContent() {
     }
   };
 
-  // 🎯 Default Special Pricing (Loyalty Promo)
-  const defaultPrice15 = 500; // Was 700
-  const defaultPrice30 = 1000; // Was 1400
+  // 🎯 Check Teacher ID Tier (> 562 = Standard Pricing 700/1400, <= 562 = Loyalty Promo 500/1000)
+  const idMatch = teacherIdInput.trim().match(/\d+/);
+  const numericTeacherId = idMatch ? parseInt(idMatch[0], 10) : 0;
+  const isStandardPriceTier = numericTeacherId > 562;
+
   const originalPrice15 = 700;
   const originalPrice30 = 1400;
+  const basePrice15 = isStandardPriceTier ? 700 : 500;
+  const basePrice30 = isStandardPriceTier ? 1400 : 1000;
 
-  const price15 = appliedPromo ? defaultPrice15 - (DISCOUNT_PROMOS[appliedPromo]?.discount15 || 0) : defaultPrice15;
-  const price30 = appliedPromo ? defaultPrice30 - (DISCOUNT_PROMOS[appliedPromo]?.discount30 || 0) : defaultPrice30;
+  const price15 = appliedPromo ? basePrice15 - (DISCOUNT_PROMOS[appliedPromo]?.discount15 || 0) : basePrice15;
+  const price30 = appliedPromo ? basePrice30 - (DISCOUNT_PROMOS[appliedPromo]?.discount30 || 0) : basePrice30;
   const finalPayableAmount = selectedPlanDays === 15 ? price15 : price30;
 
   const handleSlipFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -227,15 +231,17 @@ function PayContent() {
               </div>
             </div>
 
-            {/* SELECTABLE PLAN CARDS - 🔥 UPDATED PROMO UI 🔥 */}
+            {/* SELECTABLE PLAN CARDS */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label className="block text-xs font-bold text-gray-300">
                   පැකේජය තෝරන්න (Click to Select)
                 </label>
-                <span className="bg-rose-950/80 text-rose-300 border border-rose-800/60 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider animate-pulse">
-                  🎁 Promo Active
-                </span>
+                {!isStandardPriceTier && (
+                  <span className="bg-rose-950/80 text-rose-300 border border-rose-800/60 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider animate-pulse">
+                    🎁 Promo Active
+                  </span>
+                )}
               </div>
               
               <div className="grid grid-cols-2 gap-3">
@@ -255,15 +261,23 @@ function PayContent() {
                   <p className="text-[11px] font-bold text-gray-400">15 Days Extension</p>
                   
                   <div className="mt-2 flex flex-col items-center justify-center gap-0.5">
-                    <span className="text-[11px] text-gray-500 line-through font-mono">LKR {originalPrice15.toLocaleString()}</span>
+                    {price15 < originalPrice15 && (
+                      <span className="text-[11px] text-gray-500 line-through font-mono">LKR {originalPrice15.toLocaleString()}</span>
+                    )}
                     <p className="font-black text-blue-400 text-lg font-mono">
                       LKR {price15.toLocaleString()}
                     </p>
                   </div>
                   
-                  <span className="text-[9px] text-emerald-400 font-black bg-emerald-950/80 px-2 py-1 rounded mt-2 inline-block border border-emerald-800/50 uppercase tracking-wide">
-                    Save Rs. {originalPrice15 - price15}
-                  </span>
+                  {price15 < originalPrice15 ? (
+                    <span className="text-[9px] text-emerald-400 font-black bg-emerald-950/80 px-2 py-1 rounded mt-2 inline-block border border-emerald-800/50 uppercase tracking-wide">
+                      Save Rs. {originalPrice15 - price15}
+                    </span>
+                  ) : (
+                    <span className="text-[9px] text-slate-400 font-bold bg-slate-900 px-2 py-1 rounded mt-2 inline-block border border-slate-800 uppercase tracking-wide">
+                      Standard Plan
+                    </span>
+                  )}
                 </div>
 
                 <div
@@ -282,15 +296,23 @@ function PayContent() {
                   <p className="text-[11px] font-bold text-gray-400">30 Days Extension</p>
                   
                   <div className="mt-2 flex flex-col items-center justify-center gap-0.5">
-                    <span className="text-[11px] text-gray-500 line-through font-mono">LKR {originalPrice30.toLocaleString()}</span>
+                    {price30 < originalPrice30 && (
+                      <span className="text-[11px] text-gray-500 line-through font-mono">LKR {originalPrice30.toLocaleString()}</span>
+                    )}
                     <p className="font-black text-indigo-300 text-lg font-mono">
                       LKR {price30.toLocaleString()}
                     </p>
                   </div>
                   
-                  <span className="text-[9px] text-emerald-400 font-black bg-emerald-950/80 px-2 py-1 rounded mt-2 inline-block border border-emerald-800/50 uppercase tracking-wide">
-                    🔥 Best Value (Save Rs. {originalPrice30 - price30})
-                  </span>
+                  {price30 < originalPrice30 ? (
+                    <span className="text-[9px] text-emerald-400 font-black bg-emerald-950/80 px-2 py-1 rounded mt-2 inline-block border border-emerald-800/50 uppercase tracking-wide">
+                      🔥 Best Value (Save Rs. {originalPrice30 - price30})
+                    </span>
+                  ) : (
+                    <span className="text-[9px] text-indigo-300 font-bold bg-indigo-950/70 px-2 py-1 rounded mt-2 inline-block border border-indigo-800/50 uppercase tracking-wide">
+                      Monthly Plan
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
