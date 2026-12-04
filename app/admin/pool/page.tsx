@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 const N8N_FORCE_END_WEBHOOK_URL = "https://n8n.epanthiya.com/webhook/admin-force-end";
 const N8N_UPDATE_TEACHER_WEBHOOK_URL = "https://n8n.epanthiya.com/webhook/admin-update-teacher";
 const N8N_REGISTER_TEACHER_WEBHOOK_URL = "https://n8n.epanthiya.com/webhook/register-new-teacher";
-const N8N_CHECK_ZOOM_ACCOUNT_WEBHOOK_URL = "https://n8n.epanthiya.com/webhook/check-zoom-account";
+const N8N_CHECK_ZOOM_PRO_WEBHOOK_URL = "https://n8n.epanthiya.com/webhook/check-zoom-pro-status";
 
 interface SlotMeeting {
   teacher_id: string;
@@ -56,6 +56,41 @@ interface TeacherExpiry {
   slip_uploaded_at?: string;
 }
 
+interface ZoomProCheckReport {
+  checked_at: string;
+  total_checked: number;
+  active_count: number;
+  deactivated_count: number;
+  urgent_reactivate_count?: number;
+  error_count: number;
+  active_accounts: Array<{
+    account_id: string;
+    email?: string;
+    expire_date?: string;
+    plan?: string;
+    previous_status?: string;
+  }>;
+  deactivated_accounts: Array<{
+    account_id: string;
+    email?: string;
+    expire_date?: string;
+    plan?: string;
+    previous_status?: string;
+    has_scheduled_classes?: boolean;
+    upcoming_count?: number;
+    upcoming_meetings?: Array<{
+      meeting_id: string;
+      topic: string;
+      start_time: string;
+    }>;
+  }>;
+  error_accounts?: Array<{
+    account_id: string;
+    error: string;
+    previous_status?: string;
+  }>;
+}
+
 export default function AdminPoolPage() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"pool" | "ending_schedule" | "bank_slips" | "expirations" | "zoom_accounts" | "register">("pool");
@@ -82,8 +117,8 @@ export default function AdminPoolPage() {
   const [zoomSearchTerm, setZoomSearchTerm] = useState("");
   const [zoomFilterType, setZoomFilterType] = useState<"all" | "expired" | "soon" | "active" | "inactive">("all");
   const [copiedZoomAccId, setCopiedZoomAccId] = useState<string | null>(null);
-  const [checkingZoomAccId, setCheckingZoomAccId] = useState<string | null>(null);
-  const [zoomAccountPlans, setZoomAccountPlans] = useState<{ [accId: string]: { plan: string; isBasic: boolean } }>({});
+  const [isCheckingZoomPro, setIsCheckingZoomPro] = useState(false);
+  const [zoomProReport, setZoomProReport] = useState<ZoomProCheckReport | null>(null);
 
   // Copy Feedback States
   const [copiedTeacherId, setCopiedTeacherId] = useState<string | null>(null);
@@ -526,46 +561,40 @@ ${pricingSection}
     }, 2000);
   };
 
-  // 🎯 Check Zoom Account Plan (Pro vs Basic) via n8n
-  const handleCheckZoomAccount = async (accId: string, email: string) => {
-    setCheckingZoomAccId(accId);
+  // 🎯 Check All Zoom Accounts Pro/Basic License Status via n8n
+  const handleCheckZoomProStatus = async () => {
+    if (isCheckingZoomPro) return;
+    setIsCheckingZoomPro(true);
     try {
-      const res = await fetch(N8N_CHECK_ZOOM_ACCOUNT_WEBHOOK_URL, {
+      const res = await fetch(N8N_CHECK_ZOOM_PRO_WEBHOOK_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ account_id: accId, email }),
+        body: JSON.stringify({ trigger: "admin_dashboard", date: selectedDate }),
       });
-
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        const planStr = String(
-          data.plan_name ||
-          data.account_type ||
-          data.plan ||
-          data.status ||
-          (data.type === 1 ? "Basic (Free)" : data.type === 2 ? "Pro (Licensed)" : "Checked")
-        );
-        const isBasic =
-          data.is_basic === true ||
-          data.type === 1 ||
-          planStr.toLowerCase().includes("basic") ||
-          planStr.toLowerCase().includes("free");
-
-        setZoomAccountPlans((prev) => ({
-          ...prev,
-          [accId]: {
-            plan: isBasic ? "Basic (Free)" : planStr.includes("Pro") ? planStr : `Pro (${planStr})`,
-            isBasic,
-          },
-        }));
-      } else {
-        alert(`❌ Zoom Account පරීක්ෂා කිරීමට නොහැකි විය (${res.status}).`);
+      if (!res.ok) {
+        throw new Error(`Server status: ${res.status}`);
       }
-    } catch (err) {
-      console.error("Zoom check error:", err);
-      alert("⚠️ n8n සේවාදායකය සමඟ සම්බන්ධ වීමේ දෝෂයකි.");
+      const data = await res.json();
+      setZoomProReport(data);
+
+      // Update local poolData status immediately for any deactivated accounts
+      if (Array.isArray(data?.deactivated_accounts) && data.deactivated_accounts.length > 0) {
+        const deactivatedIds = new Set(data.deactivated_accounts.map((a: any) => String(a.account_id).trim()));
+        setPoolData((prev) => {
+          const next = { ...prev };
+          Object.keys(next).forEach((k) => {
+            if (deactivatedIds.has(k)) {
+              next[k] = { ...next[k], status: "", Status: "", account_status: "" };
+            }
+          });
+          return next;
+        });
+      }
+    } catch (err: any) {
+      console.error("Pro check failed:", err);
+      alert(`❌ Zoom Pro Status පරීක්ෂා කිරීමේදී දෝෂයක් සිදුවිය: ${err.message || "Network Error"}`);
     } finally {
-      setCheckingZoomAccId(null);
+      setIsCheckingZoomPro(false);
     }
   };
 
@@ -1007,7 +1036,7 @@ ${pricingSection}
           </div>
         )}
 
-        {/* 6-TAB NAVIGATION */}
+        {/* 5-TAB NAVIGATION */}
         <div className="flex items-center gap-2 border-b border-slate-900 pb-3 flex-wrap">
           <button
             onClick={() => setActiveTab("pool")}
@@ -1319,7 +1348,7 @@ ${pricingSection}
               </div>
             )}
 
-            {/* 🎯 NEXT 6 HOURS LIVE AVAILABILITY PANEL */}
+            {/* 🎯 RESTORED & ACCURATE: NEXT 6 HOURS LIVE AVAILABILITY PANEL */}
             <div className="bg-[#0b132b] border border-blue-900/60 rounded-3xl p-5 shadow-2xl space-y-4">
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-slate-800 pb-3">
                 <div className="flex items-center gap-2">
@@ -2026,6 +2055,169 @@ ${pricingSection}
         {/* ========================================================================= */}
         {!loading && activeTab === "zoom_accounts" && (
           <div className="space-y-6 animate-fadeIn">
+
+            {/* 🔍 ZOOM PRO LICENSE AUDIT PANEL & REPORT */}
+            <div className="bg-[#0b132b] border border-blue-900/60 p-5 rounded-3xl shadow-xl space-y-4">
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                <div>
+                  <h2 className="text-sm sm:text-base font-black text-blue-300 flex items-center gap-2">
+                    <span>🔍</span> Zoom Pro License Live Audit (Google Sheet Sync)
+                  </h2>
+                  <p className="text-[11px] text-gray-400 mt-0.5">
+                    Zoom_Pool Sheet එකේ ඇති සියලුම Accounts පරීක්ෂා කර Basic වී ඇති ඒවායේ ACTIVE Status එක ස්වයංක්‍රීයව ඉවත් කරයි.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {zoomProReport && (
+                    <button
+                      onClick={() => setZoomProReport(null)}
+                      className="px-3 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-gray-400 hover:text-white text-xs font-bold rounded-xl cursor-pointer transition"
+                    >
+                      ✕ Hide Report
+                    </button>
+                  )}
+                  <button
+                    onClick={handleCheckZoomProStatus}
+                    disabled={isCheckingZoomPro}
+                    className="px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 disabled:from-slate-800 disabled:to-slate-800 disabled:text-gray-500 text-white font-black text-xs rounded-xl shadow-lg transition-all flex items-center gap-2 cursor-pointer"
+                  >
+                    <span>{isCheckingZoomPro ? "⏳" : "🚀"}</span>
+                    <span>{isCheckingZoomPro ? "Checking All Zoom Accounts..." : "Run Pro Status Check"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* LIVE AUDIT REPORT DISPLAY */}
+              {zoomProReport && (
+                <div className="bg-slate-950/90 border border-slate-800 rounded-2xl p-4 space-y-4 animate-fadeIn">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                    <div className="flex items-center gap-3 text-xs font-mono">
+                      <span className="px-2.5 py-1 bg-blue-950 border border-blue-800 text-blue-300 rounded-lg font-bold">
+                        Total Checked: {zoomProReport.total_checked}
+                      </span>
+                      <span className="px-2.5 py-1 bg-emerald-950 border border-emerald-800 text-emerald-300 rounded-lg font-bold">
+                        ✅ Pro (Active): {zoomProReport.active_count}
+                      </span>
+                      <span className="px-2.5 py-1 bg-rose-950 border border-rose-800 text-rose-300 rounded-lg font-bold">
+                        ⚠️ Basic (Deactivated): {zoomProReport.deactivated_count}
+                      </span>
+                      {(zoomProReport.error_count || 0) > 0 && (
+                        <span className="px-2.5 py-1 bg-amber-950 border border-amber-800 text-amber-300 rounded-lg font-bold">
+                          ❗ Errors: {zoomProReport.error_count}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[10px] text-gray-500 font-mono">
+                      Checked at: {new Date(zoomProReport.checked_at).toLocaleTimeString()}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* ACTIVE PRO ACCOUNTS LIST */}
+                    <div className="bg-emerald-950/20 border border-emerald-900/50 rounded-xl p-3 space-y-2">
+                      <h4 className="text-xs font-black text-emerald-400 flex items-center gap-1.5">
+                        <span>🟢</span> Active Pro Accounts ({zoomProReport.active_accounts?.length || 0})
+                      </h4>
+                      {(!zoomProReport.active_accounts || zoomProReport.active_accounts.length === 0) ? (
+                        <p className="text-[11px] text-gray-500 italic">No Pro accounts found.</p>
+                      ) : (
+                        <div className="max-h-48 overflow-y-auto space-y-1 pr-1">
+                          {zoomProReport.active_accounts.map((acc, i) => (
+                            <div key={i} className="flex items-center justify-between text-[11px] font-mono bg-slate-950/80 px-2.5 py-1.5 rounded-lg border border-emerald-900/40">
+                              <span className="font-bold text-emerald-300">{acc.account_id}</span>
+                              <span className="text-gray-400 truncate max-w-[180px]">{acc.email || acc.expire_date}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* BASIC / INACTIVE ACCOUNTS LIST */}
+                    <div className="bg-rose-950/20 border border-rose-900/50 rounded-xl p-3 space-y-2">
+                      <h4 className="text-xs font-black text-rose-400 flex items-center justify-between gap-1.5">
+                        <span className="flex items-center gap-1.5">
+                          <span>🔴</span> Basic / Inactive Accounts ({zoomProReport.deactivated_accounts?.length || 0})
+                        </span>
+                        {(zoomProReport.urgent_reactivate_count || 0) > 0 && (
+                          <span className="text-[10px] bg-amber-500 text-slate-950 font-black px-2 py-0.5 rounded-full animate-pulse">
+                            🚨 {zoomProReport.urgent_reactivate_count} Need Reactivation!
+                          </span>
+                        )}
+                      </h4>
+                      {(!zoomProReport.deactivated_accounts || zoomProReport.deactivated_accounts.length === 0) ? (
+                        <p className="text-[11px] text-emerald-400/80 italic">🎉 සියලුම Accounts Pro තත්ත්වයේ ඇත!</p>
+                      ) : (
+                        <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+                          {zoomProReport.deactivated_accounts.map((acc, i) => {
+                            const hasClasses =
+                              acc.has_scheduled_classes ||
+                              (Array.isArray(acc.upcoming_meetings) && acc.upcoming_meetings.length > 0);
+                            return (
+                              <div
+                                key={i}
+                                className={`text-[11px] font-mono p-2.5 rounded-lg border space-y-2 ${
+                                  hasClasses
+                                    ? "bg-rose-950/90 border-amber-500/80 ring-1 ring-amber-500/40"
+                                    : "bg-slate-950/80 border-rose-900/40"
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="font-bold text-rose-300">{acc.account_id}</span>
+                                    {acc.previous_status === "ACTIVE" && (
+                                      <span className="text-[9px] bg-rose-900/80 text-rose-200 px-1.5 py-0.5 rounded">
+                                        ACTIVE Cleared
+                                      </span>
+                                    )}
+                                    {hasClasses ? (
+                                      <span className="text-[9px] bg-amber-500 text-slate-950 font-black px-2 py-0.5 rounded animate-pulse">
+                                        🚨 {acc.upcoming_count || acc.upcoming_meetings?.length} SCHEDULED CLASS! (REACTIVATE)
+                                      </span>
+                                    ) : (
+                                      <span className="text-[9px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded">
+                                        No Upcoming Classes
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="text-gray-400 truncate max-w-[160px]">{acc.email || acc.plan}</span>
+                                </div>
+
+                                {hasClasses && Array.isArray(acc.upcoming_meetings) && acc.upcoming_meetings.length > 0 && (
+                                  <div className="bg-slate-950/90 border-l-2 border-amber-500 rounded-r-md p-2 space-y-1">
+                                    <div className="text-[9px] font-sans font-bold text-amber-400 uppercase tracking-wider">
+                                      ⚠️ ඉදිරියට Schedule කර ඇති පන්ති (වහාම Pro කරන්න):
+                                    </div>
+                                    {acc.upcoming_meetings.map((m, mIdx) => {
+                                      const localTime = m.start_time
+                                        ? new Date(m.start_time).toLocaleString("en-LK", {
+                                            timeZone: "Asia/Colombo",
+                                            year: "numeric",
+                                            month: "short",
+                                            day: "numeric",
+                                            hour: "2-digit",
+                                            minute: "2-digit",
+                                          })
+                                        : "Time N/A";
+                                      return (
+                                        <div key={mIdx} className="text-[10px] text-amber-100 flex items-center justify-between gap-2 pt-0.5">
+                                          <span className="truncate font-sans">📌 {m.topic}</span>
+                                          <span className="text-amber-400 whitespace-nowrap font-bold">🕒 {localTime}</span>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
             
             {/* KPI STAT CARDS */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -2131,14 +2323,13 @@ ${pricingSection}
                       <th className="p-4">EXPIRE DATE</th>
                       <th className="p-4">ACCOUNT STATUS</th>
                       <th className="p-4">ZOOM EMAIL</th>
-                      <th className="p-4">PLAN / TYPE CHECK</th>
                       <th className="p-4 text-right">CLASSES TODAY</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-900/60 text-slate-300">
                     {filteredZoomAccounts.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="text-center p-8 text-gray-500 italic">
+                        <td colSpan={7} className="text-center p-8 text-gray-500 italic">
                           කිසිදු Zoom Account එකක් මෙම කාණ්ඩයේ හමු නොවීය.
                         </td>
                       </tr>
@@ -2147,8 +2338,6 @@ ${pricingSection}
                         const isExpired = acc.daysLeft !== null && acc.daysLeft <= 0;
                         const isCritical = acc.daysLeft !== null && acc.daysLeft > 0 && acc.daysLeft <= 3;
                         const isCopied = copiedZoomAccId === acc.accId;
-                        const isChecking = checkingZoomAccId === acc.accId;
-                        const planInfo = zoomAccountPlans[acc.accId];
 
                         return (
                           <tr 
@@ -2222,31 +2411,6 @@ ${pricingSection}
 
                             <td className="p-4 font-mono text-gray-400 max-w-xs truncate">
                               {acc.email || "N/A"}
-                            </td>
-
-                            {/* 🎯 LIVE PLAN / BASIC CHECK */}
-                            <td className="p-4 whitespace-nowrap">
-                              <div className="flex items-center gap-2">
-                                {planInfo && (
-                                  <span
-                                    className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-black border ${
-                                      planInfo.isBasic
-                                        ? "bg-rose-950 border-rose-600 text-rose-300 animate-pulse"
-                                        : "bg-emerald-950 border-emerald-700 text-emerald-300"
-                                    }`}
-                                  >
-                                    {planInfo.isBasic ? `⚠️ ${planInfo.plan}` : `💎 ${planInfo.plan}`}
-                                  </span>
-                                )}
-                                <button
-                                  onClick={() => handleCheckZoomAccount(acc.accId, acc.email)}
-                                  disabled={isChecking}
-                                  className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-blue-300 font-bold rounded-lg text-[10px] transition cursor-pointer disabled:opacity-50"
-                                  title="Check live Zoom license status (Pro vs Basic)"
-                                >
-                                  {isChecking ? "⏳ Checking..." : planInfo ? "🔄 Re-check" : "🔍 Check Plan"}
-                                </button>
-                              </div>
                             </td>
 
                             <td className="p-4 text-right font-mono font-bold text-blue-300 whitespace-nowrap">
