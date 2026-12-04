@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 const N8N_FORCE_END_WEBHOOK_URL = "https://n8n.epanthiya.com/webhook/admin-force-end";
 const N8N_UPDATE_TEACHER_WEBHOOK_URL = "https://n8n.epanthiya.com/webhook/admin-update-teacher";
 const N8N_REGISTER_TEACHER_WEBHOOK_URL = "https://n8n.epanthiya.com/webhook/register-new-teacher";
+const N8N_CHECK_ZOOM_ACCOUNT_WEBHOOK_URL = "https://n8n.epanthiya.com/webhook/check-zoom-account";
 
 interface SlotMeeting {
   teacher_id: string;
@@ -81,6 +82,8 @@ export default function AdminPoolPage() {
   const [zoomSearchTerm, setZoomSearchTerm] = useState("");
   const [zoomFilterType, setZoomFilterType] = useState<"all" | "expired" | "soon" | "active" | "inactive">("all");
   const [copiedZoomAccId, setCopiedZoomAccId] = useState<string | null>(null);
+  const [checkingZoomAccId, setCheckingZoomAccId] = useState<string | null>(null);
+  const [zoomAccountPlans, setZoomAccountPlans] = useState<{ [accId: string]: { plan: string; isBasic: boolean } }>({});
 
   // Copy Feedback States
   const [copiedTeacherId, setCopiedTeacherId] = useState<string | null>(null);
@@ -523,6 +526,49 @@ ${pricingSection}
     }, 2000);
   };
 
+  // 🎯 Check Zoom Account Plan (Pro vs Basic) via n8n
+  const handleCheckZoomAccount = async (accId: string, email: string) => {
+    setCheckingZoomAccId(accId);
+    try {
+      const res = await fetch(N8N_CHECK_ZOOM_ACCOUNT_WEBHOOK_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ account_id: accId, email }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const planStr = String(
+          data.plan_name ||
+          data.account_type ||
+          data.plan ||
+          data.status ||
+          (data.type === 1 ? "Basic (Free)" : data.type === 2 ? "Pro (Licensed)" : "Checked")
+        );
+        const isBasic =
+          data.is_basic === true ||
+          data.type === 1 ||
+          planStr.toLowerCase().includes("basic") ||
+          planStr.toLowerCase().includes("free");
+
+        setZoomAccountPlans((prev) => ({
+          ...prev,
+          [accId]: {
+            plan: isBasic ? "Basic (Free)" : planStr.includes("Pro") ? planStr : `Pro (${planStr})`,
+            isBasic,
+          },
+        }));
+      } else {
+        alert(`❌ Zoom Account පරීක්ෂා කිරීමට නොහැකි විය (${res.status}).`);
+      }
+    } catch (err) {
+      console.error("Zoom check error:", err);
+      alert("⚠️ n8n සේවාදායකය සමඟ සම්බන්ධ වීමේ දෝෂයකි.");
+    } finally {
+      setCheckingZoomAccId(null);
+    }
+  };
+
   const earlyEndedClasses = Object.entries(poolData || {}).flatMap(([accId, accInfo]) =>
     (accInfo?.classes || [])
       .filter((m) => {
@@ -961,7 +1007,7 @@ ${pricingSection}
           </div>
         )}
 
-        {/* 5-TAB NAVIGATION */}
+        {/* 6-TAB NAVIGATION */}
         <div className="flex items-center gap-2 border-b border-slate-900 pb-3 flex-wrap">
           <button
             onClick={() => setActiveTab("pool")}
@@ -1239,7 +1285,6 @@ ${pricingSection}
                               )}
                             </td>
                             <td className="p-3 text-right whitespace-nowrap">
-                              {/* 🎯 UPDATE: Added Start Class option for EARLY_ENDED status (Matched with Dashboard logic) */}
                               <div className="flex items-center justify-end gap-2">
                                 <button
                                   onClick={() => {
@@ -1274,7 +1319,7 @@ ${pricingSection}
               </div>
             )}
 
-            {/* 🎯 RESTORED & ACCURATE: NEXT 6 HOURS LIVE AVAILABILITY PANEL */}
+            {/* 🎯 NEXT 6 HOURS LIVE AVAILABILITY PANEL */}
             <div className="bg-[#0b132b] border border-blue-900/60 rounded-3xl p-5 shadow-2xl space-y-4">
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-slate-800 pb-3">
                 <div className="flex items-center gap-2">
@@ -1433,7 +1478,7 @@ ${pricingSection}
         {!loading && activeTab === "ending_schedule" && (
           <div className="space-y-6 animate-fadeIn">
             
-            {/* SEARCH AND FILTER BAR (MATCHING SCREENSHOT) */}
+            {/* SEARCH AND FILTER BAR */}
             <div className="bg-[#0b132b] border border-slate-800 p-4 rounded-3xl space-y-3 shadow-xl">
               <div className="relative w-full">
                 <span className="absolute inset-y-0 left-3.5 flex items-center text-slate-400 text-sm">🔍</span>
@@ -1491,7 +1536,7 @@ ${pricingSection}
               </div>
             </div>
 
-            {/* CHRONOLOGICAL TIMELINE BLOCKS (LIKE SCREENSHOT) */}
+            {/* CHRONOLOGICAL TIMELINE BLOCKS */}
             <div className="space-y-5">
               {timelineGroups.length === 0 ? (
                 <div className="bg-[#0b132b]/80 border border-slate-800 rounded-3xl p-12 text-center text-gray-500 italic">
@@ -2086,13 +2131,14 @@ ${pricingSection}
                       <th className="p-4">EXPIRE DATE</th>
                       <th className="p-4">ACCOUNT STATUS</th>
                       <th className="p-4">ZOOM EMAIL</th>
+                      <th className="p-4">PLAN / TYPE CHECK</th>
                       <th className="p-4 text-right">CLASSES TODAY</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-900/60 text-slate-300">
                     {filteredZoomAccounts.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="text-center p-8 text-gray-500 italic">
+                        <td colSpan={8} className="text-center p-8 text-gray-500 italic">
                           කිසිදු Zoom Account එකක් මෙම කාණ්ඩයේ හමු නොවීය.
                         </td>
                       </tr>
@@ -2101,6 +2147,8 @@ ${pricingSection}
                         const isExpired = acc.daysLeft !== null && acc.daysLeft <= 0;
                         const isCritical = acc.daysLeft !== null && acc.daysLeft > 0 && acc.daysLeft <= 3;
                         const isCopied = copiedZoomAccId === acc.accId;
+                        const isChecking = checkingZoomAccId === acc.accId;
+                        const planInfo = zoomAccountPlans[acc.accId];
 
                         return (
                           <tr 
@@ -2174,6 +2222,31 @@ ${pricingSection}
 
                             <td className="p-4 font-mono text-gray-400 max-w-xs truncate">
                               {acc.email || "N/A"}
+                            </td>
+
+                            {/* 🎯 LIVE PLAN / BASIC CHECK */}
+                            <td className="p-4 whitespace-nowrap">
+                              <div className="flex items-center gap-2">
+                                {planInfo && (
+                                  <span
+                                    className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-black border ${
+                                      planInfo.isBasic
+                                        ? "bg-rose-950 border-rose-600 text-rose-300 animate-pulse"
+                                        : "bg-emerald-950 border-emerald-700 text-emerald-300"
+                                    }`}
+                                  >
+                                    {planInfo.isBasic ? `⚠️ ${planInfo.plan}` : `💎 ${planInfo.plan}`}
+                                  </span>
+                                )}
+                                <button
+                                  onClick={() => handleCheckZoomAccount(acc.accId, acc.email)}
+                                  disabled={isChecking}
+                                  className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-blue-300 font-bold rounded-lg text-[10px] transition cursor-pointer disabled:opacity-50"
+                                  title="Check live Zoom license status (Pro vs Basic)"
+                                >
+                                  {isChecking ? "⏳ Checking..." : planInfo ? "🔄 Re-check" : "🔍 Check Plan"}
+                                </button>
+                              </div>
                             </td>
 
                             <td className="p-4 text-right font-mono font-bold text-blue-300 whitespace-nowrap">
