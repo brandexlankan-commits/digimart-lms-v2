@@ -5,6 +5,10 @@ export const revalidate = 0;
 
 const SPREADSHEET_ID = "1iQeY5nyGO2pPU_Romyf3-px0pL9KYDEuJ_yyBu6VglM";
 
+function getSriLankaToday(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Colombo" });
+}
+
 async function fetchSheetTable(sheetName: string) {
   const url = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent(sheetName)}&nocache=${Date.now()}`;
   const res = await fetch(url, { cache: "no-store" });
@@ -17,6 +21,12 @@ async function fetchSheetTable(sheetName: string) {
     cols: parsed?.table?.cols || [],
     rows: parsed?.table?.rows || [],
   };
+}
+
+function formatTime12Hour(h24: number, min: number): string {
+  const ampm = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, "0")}:${String(min).padStart(2, "0")} ${ampm}`;
 }
 
 function getCellValue(row: any, colIndex: number): string {
@@ -32,27 +42,58 @@ function getCellValue(row: any, colIndex: number): string {
       const d = String(Number(match[3])).padStart(2, "0");
       if (y === "1899" && match[4] !== undefined) {
         if (cell.f) return String(cell.f).trim();
-        let h = Number(match[4]);
-        const min = String(Number(match[5] || 0)).padStart(2, "0");
-        const ampm = h >= 12 ? "PM" : "AM";
-        h = h % 12 === 0 ? 12 : h % 12;
-        return `${String(h).padStart(2, "0")}:${min} ${ampm}`;
+        return formatTime12Hour(Number(match[4]), Number(match[5] || 0));
       }
       return `${y}-${m}-${d}`;
     }
   }
 
-  if (cell.f && typeof cell.f === "string" && /\d{1,2}:\d{2}\s*(AM|PM)/i.test(cell.f)) {
-    return cell.f.trim();
+  if (cell.f && typeof cell.f === "string") {
+    const fTrim = cell.f.trim();
+    if (/^\d{1,2}:\d{2}(:\d{2})?\s*(AM|PM)?$/i.test(fTrim)) {
+      return fTrim;
+    }
   }
 
   return String(cell.v).trim();
 }
 
-function normalizeDateStr(raw: string): string {
+function normalizeTimeStr(raw: string): string {
   if (!raw) return "";
   const s = raw.trim();
+
+  // Already has AM/PM
+  const ampmMatch = s.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)/i);
+  if (ampmMatch) {
+    const h = parseInt(ampmMatch[1], 10);
+    const min = ampmMatch[2];
+    const period = ampmMatch[3].toUpperCase();
+    return `${String(h).padStart(2, "0")}:${min} ${period}`;
+  }
+
+  // 24-hour format like "14:30" or "20:00:00"
+  const h24Match = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (h24Match) {
+    const h = parseInt(h24Match[1], 10);
+    const min = parseInt(h24Match[2], 10);
+    if (h >= 0 && h <= 23 && min >= 0 && min <= 59) {
+      return formatTime12Hour(h, min);
+    }
+  }
+
+  return s;
+}
+
+function normalizeDateStr(raw: string): string {
+  if (!raw) return "";
+  const s = raw.trim().split(" ")[0];
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+
+  // Handle Google Date(...) if passed directly
+  const gMatch = raw.match(/Date\((\d+),(\d+),(\d+)/);
+  if (gMatch && gMatch[1] !== "1899") {
+    return `${gMatch[1]}-${String(Number(gMatch[2]) + 1).padStart(2, "0")}-${String(gMatch[3]).padStart(2, "0")}`;
+  }
 
   // Handle YYYY/MM/DD or YYYY.MM.DD
   const ymdMatch = s.match(/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})$/);
@@ -60,28 +101,24 @@ function normalizeDateStr(raw: string): string {
     return `${ymdMatch[1]}-${ymdMatch[2].padStart(2, "0")}-${ymdMatch[3].padStart(2, "0")}`;
   }
 
-  // Handle DD/MM/YYYY or MM/DD/YYYY or DD-MM-YYYY
+  // Handle DD/MM/YYYY or MM/DD/YYYY
   const dmyMatch = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})$/);
   if (dmyMatch) {
     const p1 = parseInt(dmyMatch[1], 10);
     const p2 = parseInt(dmyMatch[2], 10);
     const year = dmyMatch[3];
 
-    // If first number > 12, it is definitely Day/Month/Year (Sri Lankan standard)
     if (p1 > 12 && p2 <= 12) {
       return `${year}-${String(p2).padStart(2, "0")}-${String(p1).padStart(2, "0")}`;
     }
-    // If second number > 12, it is Month/Day/Year (US format)
     if (p2 > 12 && p1 <= 12) {
       return `${year}-${String(p1).padStart(2, "0")}-${String(p2).padStart(2, "0")}`;
     }
-    // Both <= 12: default to MM/DD/YYYY (Google Sheets US locale default) unless month > 12
     return `${year}-${String(p1).padStart(2, "0")}-${String(p2).padStart(2, "0")}`;
   }
 
-  // Fallback JS Date parser for text dates like "Dec 25, 2026"
-  if (/[a-zA-Z]/.test(s)) {
-    const parsed = new Date(s);
+  if (/[a-zA-Z]/.test(raw)) {
+    const parsed = new Date(raw);
     if (!isNaN(parsed.getTime())) {
       const y = parsed.getFullYear();
       const m = String(parsed.getMonth() + 1).padStart(2, "0");
@@ -98,7 +135,7 @@ function buildHeaderMap(cols: any[], rows: any[]) {
   let headerInFirstRow = false;
 
   cols.forEach((c: any, idx: number) => {
-    const label = String(c?.label || "").trim().toLowerCase();
+    const label = String(c?.label || "").trim().toLowerCase().replace(/_/g, " ");
     if (label) {
       map[label] = idx;
     }
@@ -107,7 +144,7 @@ function buildHeaderMap(cols: any[], rows: any[]) {
   if (Object.keys(map).length === 0 && rows.length > 0) {
     const firstRowCells = rows[0]?.c || [];
     firstRowCells.forEach((cell: any, idx: number) => {
-      const val = String(cell?.v || "").trim().toLowerCase();
+      const val = String(cell?.v || "").trim().toLowerCase().replace(/_/g, " ");
       if (val) {
         map[val] = idx;
       }
@@ -119,13 +156,15 @@ function buildHeaderMap(cols: any[], rows: any[]) {
 
   const findCol = (keywords: string[], fallback: number): number => {
     for (const kw of keywords) {
+      const normKw = kw.toLowerCase().replace(/_/g, " ");
       for (const [header, idx] of Object.entries(map)) {
-        if (header === kw) return idx;
+        if (header === normKw) return idx;
       }
     }
     for (const kw of keywords) {
+      const normKw = kw.toLowerCase().replace(/_/g, " ");
       for (const [header, idx] of Object.entries(map)) {
-        if (header.includes(kw)) return idx;
+        if (header.includes(normKw)) return idx;
       }
     }
     return fallback;
@@ -138,7 +177,7 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const targetDate = normalizeDateStr(
-      searchParams.get("date") || new Date().toISOString().split("T")[0]
+      searchParams.get("date") || getSriLankaToday()
     );
 
     const [poolTable, meetingTable, teacherTable] = await Promise.all([
@@ -151,11 +190,11 @@ export async function GET(request: Request) {
     // 1. PARSE ZOOM_POOL DYNAMICALLY
     // =========================================================================
     const poolMeta = buildHeaderMap(poolTable.cols, poolTable.rows);
-    const pAccIdCol = poolMeta.findCol(["account id", "account_id", "zoom id"], 0);
+    const pAccIdCol = poolMeta.findCol(["account id", "zoom id"], 0);
     const pEmailCol = poolMeta.findCol(["email", "zoom email", "mail"], 1);
-    const pPoolTypeCol = poolMeta.findCol(["pool type", "pool_type", "capacity", "plan", "type"], 3);
+    const pPoolTypeCol = poolMeta.findCol(["pool type", "capacity", "plan", "type"], 3);
     const pStatusCol = poolMeta.findCol(["status", "account status"], 4);
-    const pExpireCol = poolMeta.findCol(["expire date", "expiry date", "expire_date", "expiry_date", "expire"], 5);
+    const pExpireCol = poolMeta.findCol(["expire date", "expiry date", "expire"], 5);
 
     const accounts: Record<string, any> = {};
 
@@ -178,11 +217,11 @@ export async function GET(request: Request) {
         if (val.includes("@") && !rawEmail.includes("@")) {
           rawEmail = val;
         } else if (upper === "ACTIVE" || upper === "INACTIVE" || upper === "BUSY" || upper === "FREE") {
-          rawStatus = val;
+          if (!rawStatus) rawStatus = val;
         } else if (/^\d{3,4}p$/i.test(val) || upper === "WEBINAR") {
-          rawPoolType = val;
+          if (!rawPoolType) rawPoolType = val;
         } else if (/^\d{4}-\d{2}-\d{2}$/.test(normalizeDateStr(val))) {
-          rawExpire = normalizeDateStr(val);
+          if (!rawExpire) rawExpire = normalizeDateStr(val);
         }
       });
 
@@ -197,17 +236,17 @@ export async function GET(request: Request) {
     });
 
     // =========================================================================
-    // 2. PARSE MEETINGS DYNAMICALLY
+    // 2. PARSE MEETINGS DYNAMICALLY (FIXED 24H & AM/PM TIME PARSING)
     // =========================================================================
     const meetMeta = buildHeaderMap(meetingTable.cols, meetingTable.rows);
-    const mRowIdCol = meetMeta.findCol(["meeting_id_row", "row id", "id"], 0);
-    const mTeacherIdCol = meetMeta.findCol(["teacher id", "teacher_id"], 1);
+    const mRowIdCol = meetMeta.findCol(["meeting id row", "row id", "id"], 0);
+    const mTeacherIdCol = meetMeta.findCol(["teacher id"], 1);
     const mTopicCol = meetMeta.findCol(["topic", "class name", "title"], 2);
-    const mZoomIdCol = meetMeta.findCol(["zoom id", "zoom_id", "meeting id", "meeting_id"], 3);
+    const mZoomIdCol = meetMeta.findCol(["zoom id", "meeting id"], 3);
     const mDateCol = meetMeta.findCol(["date", "meeting date", "start date"], 4);
-    const mTimeCol = meetMeta.findCol(["time", "start time", "start_time"], 5);
+    const mTimeCol = meetMeta.findCol(["time", "start time"], 5);
     const mDurCol = meetMeta.findCol(["duration", "mins"], 6);
-    const mAccCol = meetMeta.findCol(["assigned account", "account id", "account_id", "zoom account"], 7);
+    const mAccCol = meetMeta.findCol(["assigned account", "account id", "zoom account"], 7);
     const mStatusCol = meetMeta.findCol(["status"], 9);
 
     meetingTable.rows.forEach((row: any, idx: number) => {
@@ -237,12 +276,12 @@ export async function GET(request: Request) {
       }
 
       if (mDate === targetDate && assignedAcc && accounts[assignedAcc]) {
-        let mTime = getCellValue(row, mTimeCol);
+        let mTime = normalizeTimeStr(getCellValue(row, mTimeCol));
         if (!mTime || !/\d{1,2}:\d{2}/.test(mTime)) {
           for (let i = 0; i < cells.length; i++) {
             const v = getCellValue(row, i);
-            if (/\d{1,2}:\d{2}\s*(AM|PM)/i.test(v)) {
-              mTime = v;
+            if (/\d{1,2}:\d{2}/.test(v)) {
+              mTime = normalizeTimeStr(v);
               break;
             }
           }
@@ -261,23 +300,23 @@ export async function GET(request: Request) {
     });
 
     // =========================================================================
-    // 3. PARSE TEACHERS DYNAMICALLY (WITH SMART EXPIRY DATE & WHATSAPP SCAN)
+    // 3. PARSE TEACHERS DYNAMICALLY (FIXED: NEVER MIX PROFILE PIC WITH SLIP URL)
     // =========================================================================
     const teachMeta = buildHeaderMap(teacherTable.cols, teacherTable.rows);
-    const tIdCol = teachMeta.findCol(["teacher id", "teacher_id"], 0);
-    const tNameCol = teachMeta.findCol(["teacher name", "teacher_name", "name"], 1);
+    const tIdCol = teachMeta.findCol(["teacher id"], 0);
+    const tNameCol = teachMeta.findCol(["teacher name", "name"], 1);
     const tUserCol = teachMeta.findCol(["username", "user"], 2);
     const tPassCol = teachMeta.findCol(["password", "pass"], 3);
-    const tZoomEmailCol = teachMeta.findCol(["zoom email", "zoom_email", "email"], 4);
-    const tZoomStatusCol = teachMeta.findCol(["zoom account status", "zoom_account_status"], 5);
-    const tPayStatusCol = teachMeta.findCol(["payment status", "payment_status"], 6);
-    const tPkgCol = teachMeta.findCol(["zoom package", "zoom_package", "package"], 7);
-    const tPicCol = teachMeta.findCol(["profile picture", "profile_picture_url", "picture"], 8);
-    const tHostsCol = teachMeta.findCol(["max concurrent hosts", "max_concurrent_hosts"], 9);
-    const tExpCol = teachMeta.findCol(["expiry date", "expire date", "expiry_date", "expire_date", "expire"], 10);
-    const tSlipUrlCol = teachMeta.findCol(["slip url", "slip_url"], 12);
-    const tSlipStatusCol = teachMeta.findCol(["slip status", "slip_status"], 13);
-    const tWhatsappCol = teachMeta.findCol(["whatsapp", "whatsapp number", "phone", "mobile"], 14);
+    const tZoomEmailCol = teachMeta.findCol(["zoom email", "email"], 4);
+    const tZoomStatusCol = teachMeta.findCol(["zoom account status"], 5);
+    const tPayStatusCol = teachMeta.findCol(["payment status"], 6);
+    const tPkgCol = teachMeta.findCol(["zoom package", "package"], 7);
+    const tPicCol = teachMeta.findCol(["profile picture url", "profile picture", "picture"], 8);
+    const tHostsCol = teachMeta.findCol(["max concurrent hosts"], 9);
+    const tExpCol = teachMeta.findCol(["expiry date", "expire date", "expire"], 10);
+    const tSlipUrlCol = teachMeta.findCol(["slip url", "payment slip"], 12);
+    const tSlipStatusCol = teachMeta.findCol(["slip status"], 13);
+    const tWhatsappCol = teachMeta.findCol(["whatsapp number", "whatsapp", "phone", "mobile"], 14);
 
     const teachers: any[] = [];
     teacherTable.rows.forEach((row: any, idx: number) => {
@@ -285,16 +324,18 @@ export async function GET(request: Request) {
       const tid = getCellValue(row, tIdCol);
       if (!tid || tid.toLowerCase().includes("teacher id")) return;
 
+      const profilePicVal = getCellValue(row, tPicCol);
       let expVal = normalizeDateStr(getCellValue(row, tExpCol));
-      let waVal = getCellValue(row, tWhatsappCol) || getCellValue(row, 14) || getCellValue(row, 15);
+      let waVal = getCellValue(row, tWhatsappCol);
       let slipUrlVal = getCellValue(row, tSlipUrlCol);
+      const slipStatusVal = getCellValue(row, tSlipStatusCol);
 
-      // Scan row cells if expiry_date didn't resolve to YYYY-MM-DD (e.g. if shifted to col 11)
       const cells = row?.c || [];
+
+      // Scan row cells ONLY for expiry_date if missing
       if (!/^\d{4}-\d{2}-\d{2}$/.test(expVal)) {
-        for (let i = 0; i < cells.length; i++) {
-          const rawCell = getCellValue(row, i);
-          const norm = normalizeDateStr(rawCell);
+        for (let i = 9; i < cells.length; i++) {
+          const norm = normalizeDateStr(getCellValue(row, i));
           if (/^\d{4}-\d{2}-\d{2}$/.test(norm)) {
             expVal = norm;
             break;
@@ -302,23 +343,29 @@ export async function GET(request: Request) {
         }
       }
 
-      // Scan for slip URL if missing in expected col
-      if (!slipUrlVal || !slipUrlVal.startsWith("http")) {
-        for (let i = 0; i < cells.length; i++) {
+      // Scan ONLY columns >= 11 for slip_url AND explicitly exclude profilePicVal!
+      if (!slipUrlVal || !slipUrlVal.startsWith("http") || slipUrlVal === profilePicVal) {
+        slipUrlVal = "";
+        for (let i = 11; i < cells.length; i++) {
+          if (i === tPicCol) continue;
           const rawCell = getCellValue(row, i);
-          if (rawCell.startsWith("http") && (rawCell.includes("slip") || rawCell.includes("r2.dev") || i >= 11)) {
+          if (rawCell.startsWith("http") && rawCell !== profilePicVal) {
             slipUrlVal = rawCell;
             break;
           }
         }
       }
 
-      // Scan for Sri Lankan phone number if whatsapp column shifted
+      // Scan ONLY columns >= 11 for Sri Lankan phone number if whatsapp shifted
       if (!waVal || waVal.replace(/\D/g, "").length < 9) {
-        for (let i = 10; i < cells.length; i++) {
+        for (let i = 11; i < cells.length; i++) {
           const rawCell = getCellValue(row, i);
           const digits = rawCell.replace(/\D/g, "");
-          if ((digits.length === 10 && digits.startsWith("07")) || (digits.length === 11 && digits.startsWith("947")) || (digits.length === 9 && digits.startsWith("7"))) {
+          if (
+            (digits.length === 10 && digits.startsWith("07")) ||
+            (digits.length === 11 && digits.startsWith("947")) ||
+            (digits.length === 9 && digits.startsWith("7"))
+          ) {
             waVal = rawCell;
             break;
           }
@@ -334,11 +381,11 @@ export async function GET(request: Request) {
         zoom_account_status: getCellValue(row, tZoomStatusCol),
         payment_status: getCellValue(row, tPayStatusCol),
         zoom_package: getCellValue(row, tPkgCol),
-        profile_picture_url: getCellValue(row, tPicCol),
+        profile_picture_url: profilePicVal,
         max_concurrent_hosts: getCellValue(row, tHostsCol),
         expiry_date: /^\d{4}-\d{2}-\d{2}$/.test(expVal) ? expVal : "",
         slip_url: slipUrlVal,
-        slip_status: getCellValue(row, tSlipStatusCol),
+        slip_status: slipStatusVal,
         whatsapp_number: waVal,
       });
     });
