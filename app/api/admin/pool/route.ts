@@ -71,7 +71,6 @@ function normalizeTimeStr(raw: string): string {
   if (!raw) return "";
   const s = raw.trim();
 
-  // Extract time from "YYYY-MM-DD HH:MM AM/PM" or ISO string
   const dateAndAmPm = s.match(/^\d{4}-\d{2}-\d{2}[T\s]+(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)/i);
   if (dateAndAmPm) {
     return `${String(parseInt(dateAndAmPm[1], 10)).padStart(2, "0")}:${dateAndAmPm[2]} ${dateAndAmPm[3].toUpperCase()}`;
@@ -82,7 +81,6 @@ function normalizeTimeStr(raw: string): string {
     return formatTime12Hour(parseInt(isoTimeMatch[1], 10), parseInt(isoTimeMatch[2], 10));
   }
 
-  // Standard 12-hour format with AM/PM
   const ampmMatch = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)$/i);
   if (ampmMatch) {
     const h = parseInt(ampmMatch[1], 10);
@@ -91,7 +89,6 @@ function normalizeTimeStr(raw: string): string {
     return `${String(h).padStart(2, "0")}:${min} ${period}`;
   }
 
-  // 24-hour format like "19:30" or "20:00:00"
   const h24Match = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
   if (h24Match) {
     const h = parseInt(h24Match[1], 10);
@@ -204,7 +201,7 @@ export async function GET(request: Request) {
     ]);
 
     // =========================================================================
-    // 1. PARSE ZOOM_POOL DYNAMICALLY (CLEAN CAPACITY BADGE, NO SECRET LEAK)
+    // 1. PARSE ZOOM_POOL DYNAMICALLY
     // =========================================================================
     const poolMeta = buildHeaderMap(poolTable.cols, poolTable.rows);
     const pAccIdCol = poolMeta.findCol(["account id", "zoom id"], 0);
@@ -242,7 +239,6 @@ export async function GET(request: Request) {
         }
       });
 
-      // Ignore long API keys/secrets if mistakenly placed in pool_type
       if (rawPoolType.length > 15) rawPoolType = "100p";
 
       accounts[accId] = {
@@ -256,7 +252,7 @@ export async function GET(request: Request) {
     });
 
     // =========================================================================
-    // 2. PARSE MEETINGS DYNAMICALLY (NEVER CONFUSE DURATION WITH START TIME)
+    // 2. PARSE MEETINGS DYNAMICALLY (FIXED: ENDED STATUS PRIORITY + ZOOM ID)
     // =========================================================================
     const meetMeta = buildHeaderMap(meetingTable.cols, meetingTable.rows);
     const mRowIdCol = meetMeta.findCol(["meeting id row", "row id", "id"], 0);
@@ -267,7 +263,7 @@ export async function GET(request: Request) {
     const mTimeCol = meetMeta.findCol(["time", "start time"], -1);
     const mDurCol = meetMeta.findCol(["duration", "mins"], -1);
     const mAccCol = meetMeta.findCol(["assigned account", "account id", "zoom account"], 7);
-    const mStatusCol = meetMeta.findCol(["status"], 9);
+    const mStatusCol = meetMeta.findCol(["status"], -1);
 
     meetingTable.rows.forEach((row: any, idx: number) => {
       if (meetMeta.headerInFirstRow && idx === 0) return;
@@ -296,7 +292,7 @@ export async function GET(request: Request) {
       }
 
       if (mDate === targetDate && assignedAcc && accounts[assignedAcc]) {
-        // 🎯 Find true Start Time (must contain ":" like 07:30 PM or 19:30)
+        // 🎯 Start Time
         let mTime = mTimeCol >= 0 ? normalizeTimeStr(getCellValue(row, mTimeCol)) : "";
         if (!mTime) {
           for (let i = 0; i < cells.length; i++) {
@@ -311,7 +307,7 @@ export async function GET(request: Request) {
           }
         }
 
-        // 🎯 Find true Duration (pure number between 15 and 960 mins)
+        // 🎯 Duration
         let mDuration = mDurCol >= 0 ? getCellValue(row, mDurCol) : "";
         if (!/^\d{2,3}$/.test(mDuration)) {
           for (let i = 4; i < cells.length; i++) {
@@ -324,24 +320,51 @@ export async function GET(request: Request) {
           }
         }
 
-        // 🎯 Find true Status
-        let mStatus = getCellValue(row, mStatusCol);
-        const validStatuses = ["SCHEDULED", "STARTED", "LIVE", "ENDED", "EARLY_ENDED", "ENDED_EARLY", "CANCELLED"];
-        if (!validStatuses.includes(mStatus.toUpperCase())) {
-          for (let i = 4; i < cells.length; i++) {
-            const rawVal = getCellValue(row, i).toUpperCase();
-            if (validStatuses.includes(rawVal) || rawVal.includes("EARLY")) {
-              mStatus = getCellValue(row, i);
+        // 🎯 Status Detection (HIGHEST PRIORITY TO "ENDED" / "CANCELLED")
+        let mStatus = mStatusCol >= 0 ? getCellValue(row, mStatusCol).trim() : "";
+        const rowStatuses: string[] = [];
+        for (let i = 3; i < cells.length; i++) {
+          const val = getCellValue(row, i).trim().toUpperCase();
+          if (
+            val === "ENDED" ||
+            val === "CANCELLED" ||
+            val === "EARLY_ENDED" ||
+            val === "ENDED_EARLY" ||
+            val === "STARTED" ||
+            val === "LIVE" ||
+            val === "SCHEDULED" ||
+            val.includes("EARLY")
+          ) {
+            rowStatuses.push(val);
+          }
+        }
+
+        if (rowStatuses.includes("ENDED")) {
+          mStatus = "ENDED";
+        } else if (rowStatuses.includes("CANCELLED")) {
+          mStatus = "CANCELLED";
+        } else if (!mStatus && rowStatuses.length > 0) {
+          mStatus = rowStatuses[rowStatuses.length - 1];
+        }
+
+        // 🎯 Zoom Meeting ID (9-11 digits or meet_xxx)
+        let rawZoomId = getCellValue(row, mZoomIdCol);
+        const rawRowId = getCellValue(row, mRowIdCol);
+        if (!rawZoomId) {
+          for (let i = 0; i < cells.length; i++) {
+            const val = getCellValue(row, i);
+            if (/^\d{9,11}$/.test(val.replace(/\s+/g, ""))) {
+              rawZoomId = val.replace(/\s+/g, "");
               break;
             }
           }
         }
 
         accounts[assignedAcc].classes.push({
-          meeting_id_row: getCellValue(row, mRowIdCol),
+          meeting_id_row: rawRowId || rawZoomId,
           teacher_id: getCellValue(row, mTeacherIdCol),
           topic: getCellValue(row, mTopicCol),
-          zoom_id: getCellValue(row, mZoomIdCol),
+          zoom_id: rawZoomId || rawRowId,
           time: mTime || "N/A",
           duration: mDuration || "60",
           status: mStatus || "SCHEDULED",
@@ -350,7 +373,7 @@ export async function GET(request: Request) {
     });
 
     // =========================================================================
-    // 3. PARSE TEACHERS DYNAMICALLY (STRICT SLIP VS PROFILE PIC SEPARATION)
+    // 3. PARSE TEACHERS DYNAMICALLY
     // =========================================================================
     const teachMeta = buildHeaderMap(teacherTable.cols, teacherTable.rows);
     const tIdCol = teachMeta.findCol(["teacher id"], 0);
