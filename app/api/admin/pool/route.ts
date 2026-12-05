@@ -24,14 +24,12 @@ function getCellValue(row: any, colIndex: number): string {
   const cell = row?.c?.[colIndex];
   if (!cell || cell.v === null || cell.v === undefined) return "";
 
-  // Use formatted value (f) if available for dates/times so exact display string is preserved
   if (typeof cell.v === "string" && cell.v.startsWith("Date(")) {
     const match = cell.v.match(/Date\((\d+),(\d+),(\d+)(?:,(\d+),(\d+),(\d+))?\)/);
     if (match) {
       const y = match[1];
       const m = String(Number(match[2]) + 1).padStart(2, "0");
       const d = String(Number(match[3])).padStart(2, "0");
-      // If it's a pure time cell in Google Sheets (year 1899)
       if (y === "1899" && match[4] !== undefined) {
         if (cell.f) return String(cell.f).trim();
         let h = Number(match[4]);
@@ -44,7 +42,6 @@ function getCellValue(row: any, colIndex: number): string {
     }
   }
 
-  // For time cells where f has "10:00 AM"
   if (cell.f && typeof cell.f === "string" && /\d{1,2}:\d{2}\s*(AM|PM)/i.test(cell.f)) {
     return cell.f.trim();
   }
@@ -56,16 +53,43 @@ function normalizeDateStr(raw: string): string {
   if (!raw) return "";
   const s = raw.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-  if (s.includes("/")) {
-    const parts = s.split("/");
-    if (parts.length === 3) {
-      // Handle M/D/YYYY or YYYY/M/D
-      if (parts[0].length === 4) {
-        return `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
-      }
-      return `${parts[2]}-${parts[0].padStart(2, "0")}-${parts[1].padStart(2, "0")}`;
+
+  // Handle YYYY/MM/DD or YYYY.MM.DD
+  const ymdMatch = s.match(/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})$/);
+  if (ymdMatch) {
+    return `${ymdMatch[1]}-${ymdMatch[2].padStart(2, "0")}-${ymdMatch[3].padStart(2, "0")}`;
+  }
+
+  // Handle DD/MM/YYYY or MM/DD/YYYY or DD-MM-YYYY
+  const dmyMatch = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})$/);
+  if (dmyMatch) {
+    const p1 = parseInt(dmyMatch[1], 10);
+    const p2 = parseInt(dmyMatch[2], 10);
+    const year = dmyMatch[3];
+
+    // If first number > 12, it is definitely Day/Month/Year (Sri Lankan standard)
+    if (p1 > 12 && p2 <= 12) {
+      return `${year}-${String(p2).padStart(2, "0")}-${String(p1).padStart(2, "0")}`;
+    }
+    // If second number > 12, it is Month/Day/Year (US format)
+    if (p2 > 12 && p1 <= 12) {
+      return `${year}-${String(p1).padStart(2, "0")}-${String(p2).padStart(2, "0")}`;
+    }
+    // Both <= 12: default to MM/DD/YYYY (Google Sheets US locale default) unless month > 12
+    return `${year}-${String(p1).padStart(2, "0")}-${String(p2).padStart(2, "0")}`;
+  }
+
+  // Fallback JS Date parser for text dates like "Dec 25, 2026"
+  if (/[a-zA-Z]/.test(s)) {
+    const parsed = new Date(s);
+    if (!isNaN(parsed.getTime())) {
+      const y = parsed.getFullYear();
+      const m = String(parsed.getMonth() + 1).padStart(2, "0");
+      const d = String(parsed.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
     }
   }
+
   return s;
 }
 
@@ -73,7 +97,6 @@ function buildHeaderMap(cols: any[], rows: any[]) {
   const map: Record<string, number> = {};
   let headerInFirstRow = false;
 
-  // 1. Check gviz table.cols labels
   cols.forEach((c: any, idx: number) => {
     const label = String(c?.label || "").trim().toLowerCase();
     if (label) {
@@ -81,7 +104,6 @@ function buildHeaderMap(cols: any[], rows: any[]) {
     }
   });
 
-  // 2. If cols labels are empty, check row[0]
   if (Object.keys(map).length === 0 && rows.length > 0) {
     const firstRowCells = rows[0]?.c || [];
     firstRowCells.forEach((cell: any, idx: number) => {
@@ -142,13 +164,11 @@ export async function GET(request: Request) {
       const accId = getCellValue(row, pAccIdCol);
       if (!accId || accId.toLowerCase().includes("account id")) return;
 
-      // Auto-detect status/expire/poolType across row cells if header didn't match exact index
       let rawEmail = getCellValue(row, pEmailCol);
       let rawPoolType = getCellValue(row, pPoolTypeCol);
       let rawStatus = getCellValue(row, pStatusCol);
-      let rawExpire = getCellValue(row, pExpireCol);
+      let rawExpire = normalizeDateStr(getCellValue(row, pExpireCol));
 
-      // Smart scan across all cells in the row to ensure nothing is missed
       const cells = row?.c || [];
       cells.forEach((_: any, cIdx: number) => {
         if (cIdx === pAccIdCol) return;
@@ -196,7 +216,6 @@ export async function GET(request: Request) {
       let mDate = normalizeDateStr(getCellValue(row, mDateCol));
       let assignedAcc = getCellValue(row, mAccCol);
 
-      // Fallback scan in case column order differs
       const cells = row?.c || [];
       if (!assignedAcc || !accounts[assignedAcc]) {
         for (let i = 0; i < cells.length; i++) {
@@ -242,7 +261,7 @@ export async function GET(request: Request) {
     });
 
     // =========================================================================
-    // 3. PARSE TEACHERS DYNAMICALLY (INCLUDING PASSWORD & WHATSAPP)
+    // 3. PARSE TEACHERS DYNAMICALLY (WITH SMART EXPIRY DATE & WHATSAPP SCAN)
     // =========================================================================
     const teachMeta = buildHeaderMap(teacherTable.cols, teacherTable.rows);
     const tIdCol = teachMeta.findCol(["teacher id", "teacher_id"], 0);
@@ -255,7 +274,7 @@ export async function GET(request: Request) {
     const tPkgCol = teachMeta.findCol(["zoom package", "zoom_package", "package"], 7);
     const tPicCol = teachMeta.findCol(["profile picture", "profile_picture_url", "picture"], 8);
     const tHostsCol = teachMeta.findCol(["max concurrent hosts", "max_concurrent_hosts"], 9);
-    const tExpCol = teachMeta.findCol(["expiry date", "expire date", "expiry_date", "expire_date"], 10);
+    const tExpCol = teachMeta.findCol(["expiry date", "expire date", "expiry_date", "expire_date", "expire"], 10);
     const tSlipUrlCol = teachMeta.findCol(["slip url", "slip_url"], 12);
     const tSlipStatusCol = teachMeta.findCol(["slip status", "slip_status"], 13);
     const tWhatsappCol = teachMeta.findCol(["whatsapp", "whatsapp number", "phone", "mobile"], 14);
@@ -265,6 +284,46 @@ export async function GET(request: Request) {
       if (teachMeta.headerInFirstRow && idx === 0) return;
       const tid = getCellValue(row, tIdCol);
       if (!tid || tid.toLowerCase().includes("teacher id")) return;
+
+      let expVal = normalizeDateStr(getCellValue(row, tExpCol));
+      let waVal = getCellValue(row, tWhatsappCol) || getCellValue(row, 14) || getCellValue(row, 15);
+      let slipUrlVal = getCellValue(row, tSlipUrlCol);
+
+      // Scan row cells if expiry_date didn't resolve to YYYY-MM-DD (e.g. if shifted to col 11)
+      const cells = row?.c || [];
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(expVal)) {
+        for (let i = 0; i < cells.length; i++) {
+          const rawCell = getCellValue(row, i);
+          const norm = normalizeDateStr(rawCell);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(norm)) {
+            expVal = norm;
+            break;
+          }
+        }
+      }
+
+      // Scan for slip URL if missing in expected col
+      if (!slipUrlVal || !slipUrlVal.startsWith("http")) {
+        for (let i = 0; i < cells.length; i++) {
+          const rawCell = getCellValue(row, i);
+          if (rawCell.startsWith("http") && (rawCell.includes("slip") || rawCell.includes("r2.dev") || i >= 11)) {
+            slipUrlVal = rawCell;
+            break;
+          }
+        }
+      }
+
+      // Scan for Sri Lankan phone number if whatsapp column shifted
+      if (!waVal || waVal.replace(/\D/g, "").length < 9) {
+        for (let i = 10; i < cells.length; i++) {
+          const rawCell = getCellValue(row, i);
+          const digits = rawCell.replace(/\D/g, "");
+          if ((digits.length === 10 && digits.startsWith("07")) || (digits.length === 11 && digits.startsWith("947")) || (digits.length === 9 && digits.startsWith("7"))) {
+            waVal = rawCell;
+            break;
+          }
+        }
+      }
 
       teachers.push({
         teacher_id: tid,
@@ -277,10 +336,10 @@ export async function GET(request: Request) {
         zoom_package: getCellValue(row, tPkgCol),
         profile_picture_url: getCellValue(row, tPicCol),
         max_concurrent_hosts: getCellValue(row, tHostsCol),
-        expiry_date: normalizeDateStr(getCellValue(row, tExpCol)),
-        slip_url: getCellValue(row, tSlipUrlCol),
+        expiry_date: /^\d{4}-\d{2}-\d{2}$/.test(expVal) ? expVal : "",
+        slip_url: slipUrlVal,
         slip_status: getCellValue(row, tSlipStatusCol),
-        whatsapp_number: getCellValue(row, tWhatsappCol) || getCellValue(row, 14) || getCellValue(row, 15),
+        whatsapp_number: waVal,
       });
     });
 
