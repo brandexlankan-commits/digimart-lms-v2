@@ -20,11 +20,13 @@ export default function TeacherWelcomePage() {
   const [errorMsg, setErrorMsg] = useState("");
   const [copiedAcc, setCopiedAcc] = useState(false);
   const [copiedCreds, setCopiedCreds] = useState(false);
+  const [hasSavedCredentials, setHasSavedCredentials] = useState(false);
   const [createdAccount, setCreatedAccount] = useState<{
     teacher_id: string;
     teacher_name: string;
     username: string;
     password: string;
+    whatsapp_number?: string;
     mode: string;
     expiry_date: string;
   } | null>(null);
@@ -33,6 +35,8 @@ export default function TeacherWelcomePage() {
     setModalMode(mode);
     setErrorMsg("");
     setCreatedAccount(null);
+    setHasSavedCredentials(false);
+    setCopiedCreds(false);
     setIsModalOpen(true);
   };
 
@@ -40,6 +44,46 @@ export default function TeacherWelcomePage() {
     navigator.clipboard.writeText("118857470946");
     setCopiedAcc(true);
     setTimeout(() => setCopiedAcc(false), 2000);
+  };
+
+  // 🎯 Full Welcome & Login Guide Message Builder
+  const buildFullWelcomeMessage = (acc: {
+    teacher_id: string;
+    teacher_name: string;
+    username: string;
+    password: string;
+  }) => {
+    return `🎉 ඔබගේ Digimart Control Panel ගිණුම සාර්ථකව සක්‍රීය කරන ලදී! 🚀✨
+
+ගුරුතුමනි / ගුරුතුමියනි (${acc.teacher_name}),
+
+ඔබගේ Zoom Profile එක සහ Control Panel එක සාර්ථකව Setup කර ඇත. දැන් ඔබට පහත Login Details භාවිත කර System එකට Log වී ඉතා පහසුවෙන් ඔබගේ Zoom Classes Schedule කරගත හැක.
+
+---
+
+🌐 Login Web Portal: https://lms.epanthiya.com/login
+
+🆔 Teacher ID: ${acc.teacher_id}
+
+👤 Username : ${acc.username}
+
+🔑 Password: ${acc.password}
+---
+
+🎥 Control Panel එක භාවිතා කරන ආකාරය (Demo Video):
+System එකට Log වී Class Schedule කරන ආකාරය සහ Features භාවිත කරන ආකාරය නරඹන්න:
+👉 https://youtu.be/4vaWvjBITII
+
+📌 පහසුවෙන් භාවිතා කරන ආකාරය:
+1️⃣ ඉහත Login Link එක ක්ලික් කර Portal එකට යන්න.
+2️⃣ ඔබගේ Username සහ Password යොදා Sign In වන්න.
+3️⃣ "Schedule Class" වෙත ගොස් තත්පර කිහිපයකින් ඔබගේ Class එක සාදාගන්න!
+
+💡 Special Note: පන්තිය නිමවී පැය 12ක් ඇතුළත එහි Video Recording Link එක ස්වයංක්‍රීයවම ඔබගේ Dashboard එකට ලැබෙන අතර, එතැනින් එක Click එකෙන් Copy කර ළමයින්ට Share කළ හැක.
+
+ලොග් වීමේදී හෝ භාවිතා කිරීමේදී යම් ගැටලුවක් ආවොත් ඕනෑම වෙලාවක අපව සම්බන්ධ කරගන්න! 💬🤝
+
+*අධ්‍යාපනික ක්ෂේත්‍රයේ විශ්වාසනීයම ස්වයංක්‍රීයකරණ සහකරු - Digimart Automation Solutions* 🌐`;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -79,7 +123,11 @@ export default function TeacherWelcomePage() {
         return;
       }
 
-      setCreatedAccount(data.credentials);
+      setCreatedAccount({
+        ...data.credentials,
+        whatsapp_number: whatsappNumber.trim(),
+      });
+      setHasSavedCredentials(false);
     } catch (err: any) {
       setErrorMsg(`සම්බන්ධතා දෝෂයකි: ${err?.message || "කරුණාකර නැවත උත්සාහ කරන්න."}`);
     } finally {
@@ -89,6 +137,12 @@ export default function TeacherWelcomePage() {
 
   const handleDirectDashboardLogin = () => {
     if (!createdAccount) return;
+    if (!hasSavedCredentials) {
+      const confirmSkip = confirm(
+        "⚠️ අවවාදයයි!\n\nඔබ තවමත් ඔබගේ Username සහ Password Copy කරගෙන හෝ Save කරගෙන නොමැත.\n\nDashboard එකට ගිය පසු Log Out වුවහොත් හෝ වෙනත් Device එකකින් Log වීමට ගියහොත් මෙම Password එක නැවත බලාගත නොහැක!\n\nපළමුව 'Copy Full Message' ක්ලික් කර Save කරගන්න. එසේ නොමැතිව දැන්ම Dashboard එකට යාමට අවශ්‍යද?"
+      );
+      if (!confirmSkip) return;
+    }
     localStorage.setItem("teacher_id", createdAccount.teacher_id);
     localStorage.setItem("teacher_name", createdAccount.teacher_name);
     localStorage.setItem("teacher_username", createdAccount.username);
@@ -97,10 +151,29 @@ export default function TeacherWelcomePage() {
 
   const handleCopyCredentials = () => {
     if (!createdAccount) return;
-    const text = `🎉 Digimart Control Panel Login Details\n\n🌐 Portal: https://lms.epanthiya.com/login\n👤 Username: ${createdAccount.username}\n🔑 Password: ${createdAccount.password}\n🆔 Teacher ID: ${createdAccount.teacher_id}`;
+    const text = buildFullWelcomeMessage(createdAccount);
     navigator.clipboard.writeText(text);
     setCopiedCreds(true);
-    setTimeout(() => setCopiedCreds(false), 2000);
+    setHasSavedCredentials(true);
+    setTimeout(() => setCopiedCreds(false), 3000);
+  };
+
+  const handleSaveToOwnWhatsApp = () => {
+    if (!createdAccount) return;
+    const text = buildFullWelcomeMessage(createdAccount);
+    const digits = (createdAccount.whatsapp_number || whatsappNumber).replace(/\D/g, "");
+    const formattedPhone =
+      digits.startsWith("0") && digits.length === 10
+        ? "94" + digits.slice(1)
+        : digits.length === 9 && digits.startsWith("7")
+        ? "94" + digits
+        : digits;
+
+    setHasSavedCredentials(true);
+    const waUrl = formattedPhone
+      ? `https://wa.me/${formattedPhone}?text=${encodeURIComponent(text)}`
+      : `https://wa.me/?text=${encodeURIComponent(text)}`;
+    window.open(waUrl, "_blank", "noopener,noreferrer");
   };
 
   return (
@@ -298,13 +371,15 @@ export default function TeacherWelcomePage() {
       {/* REGISTRATION / ONBOARDING MODAL */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-[#0b132b] border border-slate-800 w-full max-w-lg rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl relative my-auto">
-            <button
-              onClick={() => setIsModalOpen(false)}
-              className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-800 text-gray-400 hover:text-white text-xs flex items-center justify-center cursor-pointer"
-            >
-              ✕
-            </button>
+          <div className="bg-[#0b132b] border border-slate-800 w-full max-w-xl rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl relative my-auto">
+            {!createdAccount && (
+              <button
+                onClick={() => setIsModalOpen(false)}
+                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-800 text-gray-400 hover:text-white text-xs flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            )}
 
             {!createdAccount ? (
               <>
@@ -510,48 +585,102 @@ export default function TeacherWelcomePage() {
                 </form>
               </>
             ) : (
-              /* SUCCESS CREDENTIALS SCREEN */
-              <div className="space-y-4 text-center py-2">
-                <div className="w-14 h-14 rounded-2xl bg-emerald-950 border border-emerald-700 text-emerald-400 text-2xl flex items-center justify-center mx-auto">
-                  🎉
+              /* 🎯 HIGHLIGHTED CREDENTIALS & MANDATORY SAVE SCREEN */
+              <div className="space-y-4 py-1">
+                <div className="text-center space-y-1">
+                  <div className="w-12 h-12 rounded-2xl bg-emerald-950 border border-emerald-600 text-emerald-400 text-xl flex items-center justify-center mx-auto">
+                    🎉
+                  </div>
+                  <h3 className="text-lg font-black text-emerald-400">
+                    ඔබගේ ගිණුම සාර්ථකව සක්‍රීය කරන ලදී!
+                  </h3>
                 </div>
 
-                <div>
-                  <h3 className="text-lg font-black text-emerald-400">
-                    ඔබගේ ගිණුම සාර්ථකව සකසා අවසන්!
-                  </h3>
-                  <p className="text-xs text-gray-400 mt-1">
-                    පහත Username සහ Password සුරක්ෂිතව තබාගන්න (ඔබගේ WhatsApp අංකයටද එවනු ලැබේ).
+                {/* STRONG WARNING BANNER */}
+                <div className="bg-amber-950/90 border-2 border-amber-500 rounded-2xl p-3.5 text-left space-y-1.5 shadow-lg">
+                  <p className="text-xs font-black text-amber-300 flex items-center gap-1.5">
+                    <span>⚠️</span> අනිවාර්යයෙන්ම කියවන්න — මේ විස්තර Save කරගන්න!
+                  </p>
+                  <p className="text-[11px] text-amber-100 leading-relaxed">
+                    Dashboard එකට පිවිසීමෙන් පසු <strong>Log Out වුවහොත් හෝ වෙනත් Device එකකින් (Phone / Laptop) Log වීමට ගියහොත්</strong> පහත Username සහ Password අවශ්‍ය වේ. කරුණාකර පහත බොත්තම් මගින් මේ සම්පූර්ණ පණිවිඩය <strong>Copy කර හෝ ඔබගේ WhatsApp වෙත යවා Save කරගන්න!</strong>
                   </p>
                 </div>
 
-                <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-2.5 text-left font-mono text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-gray-400">Teacher ID:</span>
+                {/* QUICK CREDENTIALS CARD */}
+                <div className="bg-slate-950 border border-blue-800/70 rounded-2xl p-3.5 space-y-2 font-mono text-xs">
+                  <div className="flex justify-between items-center">
+                    <span className="text-gray-400">🌐 Login Link:</span>
+                    <span className="text-blue-300 font-bold">lms.epanthiya.com/login</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-gray-400">🆔 Teacher ID:</span>
                     <span className="text-amber-400 font-bold">{createdAccount.teacher_id}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-400">Username:</span>
-                    <span className="text-blue-400 font-bold">{createdAccount.username}</span>
+                  <div className="flex justify-between items-center">
+                    <span className="text-gray-400">👤 Username:</span>
+                    <span className="text-blue-400 font-black text-sm">{createdAccount.username}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-400">Password:</span>
-                    <span className="text-emerald-400 font-bold">{createdAccount.password}</span>
+                  <div className="flex justify-between items-center">
+                    <span className="text-gray-400">🔑 Password:</span>
+                    <span className="text-emerald-400 font-black text-sm">{createdAccount.password}</span>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                {/* FULL MESSAGE PREVIEW BOX */}
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold text-gray-400">
+                    📄 සම්පූර්ණ Login විස්තර සහ භාවිතා කරන ආකාරය (Full Welcome Message):
+                  </label>
+                  <textarea
+                    readOnly
+                    value={buildFullWelcomeMessage(createdAccount)}
+                    rows={6}
+                    className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-[11px] font-mono text-gray-300 focus:outline-none resize-none leading-relaxed"
+                  />
+                </div>
+
+                {/* SAVE ACTION BUTTONS */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <button
+                    type="button"
                     onClick={handleCopyCredentials}
-                    className="py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs transition cursor-pointer"
+                    className={`py-3 px-4 rounded-xl font-black text-xs transition cursor-pointer flex items-center justify-center gap-1.5 shadow-lg ${
+                      copiedCreds
+                        ? "bg-emerald-600 text-white"
+                        : "bg-blue-600 hover:bg-blue-500 text-white animate-pulse"
+                    }`}
                   >
-                    {copiedCreds ? "✅ Copied!" : "📋 Copy Login Details"}
+                    <span>{copiedCreds ? "✅" : "📋"}</span>
+                    <span>{copiedCreds ? "Copied! දැන් Save කරගන්න" : "Copy Full Message & Login"}</span>
                   </button>
+
                   <button
-                    onClick={handleDirectDashboardLogin}
-                    className="py-3 rounded-xl bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-500 hover:to-emerald-500 text-white font-black text-xs shadow-lg transition cursor-pointer"
+                    type="button"
+                    onClick={handleSaveToOwnWhatsApp}
+                    className="py-3 px-4 rounded-xl bg-emerald-950 hover:bg-emerald-900 border border-emerald-600 text-emerald-300 hover:text-white font-black text-xs transition cursor-pointer flex items-center justify-center gap-1.5 shadow-lg"
                   >
-                    🚀 Dashboard එකට යන්න ➔
+                    <span>💬</span>
+                    <span>Send to My WhatsApp (Save)</span>
+                  </button>
+                </div>
+
+                {/* STEP 2: ENTER DASHBOARD BUTTON */}
+                <div className="pt-1 border-t border-slate-800">
+                  <button
+                    type="button"
+                    onClick={handleDirectDashboardLogin}
+                    className={`w-full py-3.5 rounded-2xl font-black text-xs transition cursor-pointer flex items-center justify-center gap-2 ${
+                      hasSavedCredentials
+                        ? "bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-500 hover:to-emerald-500 text-white shadow-xl"
+                        : "bg-slate-900 border border-slate-700 text-gray-400 hover:text-white"
+                    }`}
+                  >
+                    <span>{hasSavedCredentials ? "✅" : "🔒"}</span>
+                    <span>
+                      {hasSavedCredentials
+                        ? "🚀 විස්තර Save කළා — දැන් Dashboard එකට යන්න ➔"
+                        : "පළමුව ඉහත විස්තර Copy / WhatsApp Save කරන්න (Dashboard යාමට ➔)"}
+                    </span>
                   </button>
                 </div>
               </div>

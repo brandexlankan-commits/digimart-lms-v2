@@ -44,6 +44,7 @@ interface TeacherExpiry {
   teacher_id: string;
   teacher_name: string;
   username?: string;
+  password?: string;
   expiry_date: string;
   payment_status?: string;
   slip_status?: string;
@@ -94,7 +95,7 @@ interface ZoomProCheckReport {
 
 export default function AdminPoolPage() {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"pool" | "ending_schedule" | "bank_slips" | "expirations" | "zoom_accounts" | "register">("pool");
+  const [activeTab, setActiveTab] = useState<"pool" | "ending_schedule" | "bank_slips" | "expirations" | "teachers_directory" | "zoom_accounts" | "register">("pool");
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [poolData, setPoolData] = useState<PoolData>({});
   const [teachersList, setTeachersList] = useState<TeacherExpiry[]>([]);
@@ -104,6 +105,12 @@ export default function AdminPoolPage() {
   // Expirations Tab States
   const [searchTerm, setSearchTerm] = useState("");
   const [filterType, setFilterType] = useState<"all" | "expired" | "soon" | "active" | "unpaid" | "paid" | "need_reminder" | "reminded" | "has_slip">("all");
+
+  // Teachers Directory Tab States
+  const [dirSearchTerm, setDirSearchTerm] = useState("");
+  const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
+  const [copiedWelcomeId, setCopiedWelcomeId] = useState<string | null>(null);
+  const [copiedPassId, setCopiedPassId] = useState<string | null>(null);
   
   // Bank Slips Tab States
   const [slipSubTab, setSlipSubTab] = useState<"pending" | "approved" | "rejected" | "dismissed">("pending");
@@ -216,6 +223,14 @@ export default function AdminPoolPage() {
     const status = t.slip_status || (t as any)["Slip Status"] || (t as any).Slip_Status || "";
     const clean = String(status).trim().toUpperCase();
     return clean || "PENDING";
+  };
+
+  const formatWhatsAppPhone = (rawNum?: string) => {
+    const digits = String(rawNum || "").replace(/\D/g, "");
+    if (!digits) return "";
+    if (digits.startsWith("0") && digits.length === 10) return "94" + digits.slice(1);
+    if (digits.length === 9 && digits.startsWith("7")) return "94" + digits;
+    return digits;
   };
 
   const handleLoginAsTeacher = (t: TeacherExpiry) => {
@@ -429,6 +444,46 @@ export default function AdminPoolPage() {
     return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
   };
 
+  // 🎯 Build Full Welcome & Credentials Message Helper
+  const buildTeacherWelcomeMessage = (t: {
+    teacher_id: string;
+    teacher_name: string;
+    username?: string;
+    password?: string;
+  }) => {
+    return `🎉 ඔබගේ Digimart LMS Control Panel ගිණුම සාර්ථකව සක්‍රීය කරන ලදී! 🚀✨
+
+ගුරුතුමනි / ගුරුතුමියනි (${t.teacher_name}),
+
+ඔබගේ Zoom Profile එක සහ LMS Control Panel එක සාර්ථකව Setup කර ඇත. දැන් ඔබට පහත Login Details භාවිත කර System එකට Log වී ඉතා පහසුවෙන් ඔබගේ Zoom Classes Schedule කරගත හැක.
+
+---
+
+🌐 Login Web Portal: https://lms.epanthiya.com/login
+
+🆔 Teacher ID: ${t.teacher_id}
+
+👤 Username : ${t.username || "N/A"}
+
+🔑 Password: ${t.password || "N/A"}
+---
+
+🎥 Control Panel එක භාවිතා කරන ආකාරය (Demo Video):
+System එකට Log වී Class Schedule කරන ආකාරය සහ Features භාවිත කරන ආකාරය නරඹන්න:
+👉 https://youtu.be/4vaWvjBITII
+
+📌 පහසුවෙන් භාවිතා කරන ආකාරය:
+1️⃣ ඉහත Login Link එක ක්ලික් කර Portal එකට යන්න.
+2️⃣ ඔබගේ Username සහ Password යොදා Sign In වන්න.
+3️⃣ "Schedule Class" වෙත ගොස් තත්පර කිහිපයකින් ඔබගේ Class එක සාදාගන්න!
+
+💡 Special Note: පන්තිය නිමවී පැය 12ක් ඇතුළත එහි Video Recording Link එක ස්වයංක්‍රීයවම ඔබගේ Dashboard එකට ලැබෙන අතර, එතැනින් එක Click එකෙන් Copy කර ළමයින්ට Share කළ හැක.
+
+ලොග් වීමේදී හෝ භාවිතා කිරීමේදී යම් ගැටලුවක් ආවොත් ඕනෑම වෙලාවක මේ Chat එකටම Message එකක් දාන්න! 💬🤝
+
+*අධ්‍යාපනික ක්ෂේත්‍රයේ විශ්වාසනීයම ස්වයංක්‍රීයකරණ සහකරු - Digimart Automation Solutions* 🌐`;
+  };
+
   // 🎯 Build Personalized Reminder Message Helper
   const buildReminderMessage = (teacherName: string, teacherId: string, daysLeft: number | null) => {
     let daysText = "";
@@ -512,19 +567,25 @@ ${pricingSection}
   };
 
   const handleOpenWhatsAppWebReminder = (teacher: TeacherExpiry, daysLeft: number | null) => {
-    const rawNum = String(teacher.whatsapp_number || "").replace(/\D/g, "");
-    if (!rawNum) return;
-
-    const formattedPhone = rawNum.startsWith("0") && rawNum.length === 10
-      ? "94" + rawNum.slice(1)
-      : rawNum.length === 9 && rawNum.startsWith("7")
-      ? "94" + rawNum
-      : rawNum;
+    const formattedPhone = formatWhatsAppPhone(teacher.whatsapp_number);
+    if (!formattedPhone) return;
 
     const reminderMsg = buildReminderMessage(teacher.teacher_name, teacher.teacher_id, daysLeft);
     markTeacherReminded(teacher.teacher_id);
 
     const waWebUrl = `https://web.whatsapp.com/send?phone=${formattedPhone}&text=${encodeURIComponent(reminderMsg)}`;
+    window.open(waWebUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const handleOpenWhatsAppWebWelcome = (teacher: TeacherExpiry) => {
+    const formattedPhone = formatWhatsAppPhone(teacher.whatsapp_number);
+    if (!formattedPhone) {
+      alert("⚠️ මෙම ගුරුවරයාගේ WhatsApp අංකය ඇතුළත් කර නොමැත.");
+      return;
+    }
+
+    const welcomeMsg = buildTeacherWelcomeMessage(teacher);
+    const waWebUrl = `https://web.whatsapp.com/send?phone=${formattedPhone}&text=${encodeURIComponent(welcomeMsg)}`;
     window.open(waWebUrl, "_blank", "noopener,noreferrer");
   };
 
@@ -539,6 +600,26 @@ ${pricingSection}
   const handleCopyUsername = (username: string) => {
     navigator.clipboard.writeText(String(username));
     setCopiedUsername(username); 
+    setTimeout(() => {
+      setCopiedUsername(null);
+    }, 2000);
+  };
+
+  const handleCopyPassword = (teacherId: string, password: string) => {
+    navigator.clipboard.writeText(String(password));
+    setCopiedPassId(teacherId);
+    setTimeout(() => {
+      setCopiedPassId(null);
+    }, 2000);
+  };
+
+  const handleCopyFullWelcome = (teacher: TeacherExpiry) => {
+    const msg = buildTeacherWelcomeMessage(teacher);
+    navigator.clipboard.writeText(msg);
+    setCopiedWelcomeId(teacher.teacher_id);
+    setTimeout(() => {
+      setCopiedWelcomeId(null);
+    }, 2000);
   };
 
   const handleCopyZoomAccountId = (accId: string) => {
@@ -785,6 +866,24 @@ ${pricingSection}
     return a.daysLeft - b.daysLeft;
   });
 
+  // Directory Teachers (Sorted newest ID first)
+  const directoryTeachers = [...(teachersList || [])]
+    .sort((a, b) => {
+      const numA = parseInt(String(a.teacher_id).replace(/\D/g, ""), 10) || 0;
+      const numB = parseInt(String(b.teacher_id).replace(/\D/g, ""), 10) || 0;
+      return numB - numA;
+    })
+    .filter((t) => {
+      const q = dirSearchTerm.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        String(t.teacher_id || "").toLowerCase().includes(q) ||
+        String(t.teacher_name || "").toLowerCase().includes(q) ||
+        String(t.username || "").toLowerCase().includes(q) ||
+        String(t.whatsapp_number || "").toLowerCase().includes(q)
+      );
+    });
+
   const expiredCount = processedTeachers.filter(t => t.daysLeft !== null && t.daysLeft <= 0).length;
   const needReminderCount = processedTeachers.filter(t => !t.isReminded && (t.daysLeft !== null && t.daysLeft <= 7)).length;
 
@@ -820,13 +919,14 @@ ${pricingSection}
       const idDigits = id.replace(/\D/g, "");
       const name = String(t.teacher_name || "").toLowerCase();
       const user = String(t.username || "").toLowerCase();
+      const wa = String(t.whatsapp_number || "").toLowerCase();
 
       const isNumericQuery = /^\d+$/.test(rawQ);
       let matchesSearch = false;
       if (isNumericQuery) {
-        matchesSearch = idDigits === rawQ || id.endsWith(`_${rawQ}`) || id.includes(rawQ);
+        matchesSearch = idDigits === rawQ || id.endsWith(`_${rawQ}`) || id.includes(rawQ) || wa.includes(rawQ);
       } else {
-        matchesSearch = id.includes(rawQ) || name.includes(rawQ) || user.includes(rawQ);
+        matchesSearch = id.includes(rawQ) || name.includes(rawQ) || user.includes(rawQ) || wa.includes(rawQ);
       }
       if (!matchesSearch) return false;
     }
@@ -1023,7 +1123,7 @@ ${pricingSection}
           </div>
         )}
 
-        {/* 6-TAB NAVIGATION */}
+        {/* 7-TAB NAVIGATION */}
         <div className="flex items-center gap-2 border-b border-slate-900 pb-3 flex-wrap">
           <button
             onClick={() => setActiveTab("pool")}
@@ -1084,6 +1184,18 @@ ${pricingSection}
             )}
           </button>
 
+          {/* 🎯 NEW SEPARATE TAB: TEACHERS DIRECTORY & CREDENTIALS */}
+          <button
+            onClick={() => setActiveTab("teachers_directory")}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 relative cursor-pointer ${
+              activeTab === "teachers_directory" 
+                ? "bg-purple-600 text-white shadow-lg shadow-purple-600/20" 
+                : "bg-purple-950/40 text-purple-300 hover:bg-purple-900/60 border border-purple-900/50"
+            }`}
+          >
+            <span>👨‍🏫</span> Teachers Directory ({teachersList.length})
+          </button>
+
           <button
             onClick={() => setActiveTab("zoom_accounts")}
             className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 relative cursor-pointer ${
@@ -1111,6 +1223,187 @@ ${pricingSection}
             <span>👤➕</span> New Registration
           </button>
         </div>
+
+        {/* ========================================================================= */}
+        {/* =============== NEW TAB: TEACHERS DIRECTORY & CREDENTIALS =============== */}
+        {/* ========================================================================= */}
+        {!loading && activeTab === "teachers_directory" && (
+          <div className="space-y-5 animate-fadeIn">
+            <div className="bg-[#0b132b] border border-purple-900/50 p-4 rounded-2xl flex flex-col md:flex-row items-center justify-between gap-4 shadow-xl">
+              <div>
+                <h2 className="text-base font-black text-purple-300 flex items-center gap-2">
+                  <span>👨‍🏫</span> Teachers Directory, Login Credentials &amp; WhatsApp Contact
+                </h2>
+                <p className="text-[11px] text-gray-400 mt-0.5">
+                  ගුරුවරුන්ගේ Username, Password, WhatsApp අංකය බලාගැනීමට සහ Chat History නොමැතිව වුවද කෙලින්ම WhatsApp Web හරහා Welcome/Login විස්තර යැවීමට.
+                </p>
+              </div>
+
+              <div className="relative w-full md:w-96">
+                <span className="absolute inset-y-0 left-3 flex items-center text-slate-400 text-sm">🔍</span>
+                <input
+                  type="text"
+                  placeholder="Search ID, Name, Username, WhatsApp..."
+                  value={dirSearchTerm}
+                  onChange={(e) => setDirSearchTerm(e.target.value)}
+                  className="w-full pl-9 pr-9 py-2.5 bg-slate-950 border-2 border-slate-800 focus:border-purple-500 rounded-xl text-xs font-mono font-bold text-white placeholder-slate-500 focus:outline-none"
+                />
+                {dirSearchTerm && (
+                  <button
+                    onClick={() => setDirSearchTerm("")}
+                    className="absolute inset-y-0 right-3 flex items-center text-slate-400 hover:text-white text-xs cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-[#0b132b]/70 border border-slate-900 rounded-2xl overflow-hidden shadow-xl">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-900 bg-slate-950/90 text-gray-400 font-mono text-[11px]">
+                      <th className="p-4">TEACHER ID</th>
+                      <th className="p-4">TEACHER NAME</th>
+                      <th className="p-4">USERNAME</th>
+                      <th className="p-4">PASSWORD</th>
+                      <th className="p-4">WHATSAPP NUMBER</th>
+                      <th className="p-4">STATUS</th>
+                      <th className="p-4 text-right">ACTIONS (SEND CREDENTIALS / LOGIN)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-900/60 text-slate-300">
+                    {directoryTeachers.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="text-center p-8 text-gray-500 italic">
+                          කිසිදු ගුරුවරයෙකු හමු නොවීය.
+                        </td>
+                      </tr>
+                    ) : (
+                      directoryTeachers.map((t, idx) => {
+                        const isPassShown = !!revealedPasswords[t.teacher_id];
+                        const isPaid = String(t.payment_status || "UNPAID").toUpperCase() === "PAID";
+                        const formattedWa = formatWhatsAppPhone(t.whatsapp_number);
+
+                        return (
+                          <tr key={idx} className="hover:bg-slate-900/40 transition-colors">
+                            <td className="p-4 font-mono font-bold text-blue-400 whitespace-nowrap">
+                              <button
+                                onClick={() => handleCopyTeacherIdOnly(t.teacher_id)}
+                                className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 hover:text-blue-300 cursor-pointer"
+                              >
+                                {t.teacher_id} {copiedIdOnly === t.teacher_id && "✓"}
+                              </button>
+                            </td>
+
+                            <td className="p-4 font-bold text-white max-w-[220px] truncate">
+                              {t.teacher_name}
+                            </td>
+
+                            <td className="p-4 font-mono whitespace-nowrap">
+                              {t.username ? (
+                                <button
+                                  onClick={() => handleCopyUsername(t.username!)}
+                                  className="px-2.5 py-1 rounded-lg bg-purple-950/50 border border-purple-800/60 text-purple-300 hover:text-white cursor-pointer"
+                                  title="Click to copy username"
+                                >
+                                  @{t.username} {copiedUsername === t.username && "✓"}
+                                </button>
+                              ) : (
+                                <span className="text-gray-500">N/A</span>
+                              )}
+                            </td>
+
+                            <td className="p-4 font-mono whitespace-nowrap">
+                              {t.password ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-emerald-400 font-bold">
+                                    {isPassShown ? t.password : "••••••"}
+                                  </span>
+                                  <button
+                                    onClick={() =>
+                                      setRevealedPasswords((prev) => ({
+                                        ...prev,
+                                        [t.teacher_id]: !prev[t.teacher_id],
+                                      }))
+                                    }
+                                    className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-[10px] text-gray-300 cursor-pointer"
+                                    title={isPassShown ? "Hide Password" : "Show Password"}
+                                  >
+                                    {isPassShown ? "🙈" : "👁️"}
+                                  </button>
+                                  <button
+                                    onClick={() => handleCopyPassword(t.teacher_id, t.password!)}
+                                    className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-[10px] text-amber-300 cursor-pointer"
+                                    title="Copy Password"
+                                  >
+                                    {copiedPassId === t.teacher_id ? "✓" : "📋"}
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-gray-500">N/A</span>
+                              )}
+                            </td>
+
+                            <td className="p-4 font-mono whitespace-nowrap">
+                              {formattedWa ? (
+                                <span className="text-emerald-300 font-bold">+{formattedWa}</span>
+                              ) : (
+                                <span className="text-gray-500 italic">Not Added</span>
+                              )}
+                            </td>
+
+                            <td className="p-4 whitespace-nowrap">
+                              <span
+                                className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold ${
+                                  isPaid
+                                    ? "bg-emerald-950 text-emerald-400 border border-emerald-800"
+                                    : "bg-rose-950 text-rose-400 border border-rose-800"
+                                }`}
+                              >
+                                {isPaid ? "PAID" : "UNPAID"}
+                              </span>
+                            </td>
+
+                            <td className="p-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  onClick={() => handleCopyFullWelcome(t)}
+                                  className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-blue-300 font-bold text-[11px] cursor-pointer"
+                                  title="Copy Full Welcome & Login Guide Message"
+                                >
+                                  {copiedWelcomeId === t.teacher_id ? "✅ Copied!" : "📋 Welcome Msg"}
+                                </button>
+
+                                {formattedWa && (
+                                  <button
+                                    onClick={() => handleOpenWhatsAppWebWelcome(t)}
+                                    className="px-2.5 py-1.5 rounded-xl bg-emerald-950 hover:bg-emerald-800 border border-emerald-600 text-emerald-300 hover:text-white font-bold text-[11px] cursor-pointer"
+                                    title="Open Direct WhatsApp Web Chat with Welcome Message"
+                                  >
+                                    💬 WA Web
+                                  </button>
+                                )}
+
+                                <button
+                                  onClick={() => handleLoginAsTeacher(t)}
+                                  className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-[11px] cursor-pointer"
+                                >
+                                  🔑 Dashboard
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* 🎯 TAB 6: REGISTRATION TAB CONTENT */}
         {activeTab === "register" && (
@@ -1892,7 +2185,7 @@ ${pricingSection}
                 <span className="absolute inset-y-0 left-3 flex items-center text-slate-400 text-sm">🔍</span>
                 <input 
                   type="text"
-                  placeholder="Type ID Number (e.g. 69, 169) or Name..."
+                  placeholder="Type ID Number (e.g. 69, 169), Name or WhatsApp..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="w-full pl-9 pr-9 py-2.5 bg-slate-950 border-2 border-slate-800 focus:border-blue-500 rounded-xl text-xs font-mono font-bold text-white placeholder-slate-500 focus:outline-none transition-all shadow-inner"
@@ -1951,8 +2244,9 @@ ${pricingSection}
                       <th className="p-4">TEACHER ID</th>
                       <th className="p-4">USERNAME</th>
                       <th className="p-4">STATUS / DAYS LEFT</th>
-                      <th className="p-4">REMINDER NOTICE</th>
+                      <th className="p-4">REMINDER NOTICE (WA WEB)</th>
                       <th className="p-4">TEACHER NAME</th>
+                      <th className="p-4">WHATSAPP</th>
                       <th className="p-4">PAYMENT STATUS</th>
                       <th className="p-4">EXPIRE DATE (SET)</th>
                       <th className="p-4 text-right">ONE-CLICK DASHBOARD</th>
@@ -1967,7 +2261,8 @@ ${pricingSection}
                       const isCopied = copiedTeacherId === t.teacher_id;
                       const isIdCopied = copiedIdOnly === t.teacher_id;
                       const isUsernameCopied = copiedUsername === t.username;
-                      const hasWhatsappNum = Boolean(t.whatsapp_number && t.whatsapp_number.trim());
+                      const formattedWa = formatWhatsAppPhone(t.whatsapp_number);
+                      const hasWhatsappNum = Boolean(formattedWa);
 
                       let statusBadge = null;
                       if (days === null) {
@@ -2043,13 +2338,13 @@ ${pricingSection}
                                     : "bg-slate-900 hover:bg-slate-800 text-emerald-400 border-slate-700"
                                 }`}
                               >
-                                {isCopied ? "✅ Copied!" : isReminded ? "🔔 Reminded" : "📩 Send Remind"}
+                                {isCopied ? "✅ Copied!" : isReminded ? "🔔 Reminded" : "📩 Copy Remind"}
                               </button>
 
                               {hasWhatsappNum && (
                                 <button
                                   onClick={() => handleOpenWhatsAppWebReminder(t, days)}
-                                  title={`Open WhatsApp Business Web (${t.whatsapp_number})`}
+                                  title={`Open Direct WhatsApp Web Chat (${t.whatsapp_number})`}
                                   className="px-2.5 py-1.5 bg-emerald-950/90 hover:bg-emerald-800 border border-emerald-600/70 text-emerald-300 hover:text-white text-[11px] font-bold rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer shadow-sm"
                                 >
                                   <span>💬</span>
@@ -2060,6 +2355,14 @@ ${pricingSection}
                           </td>
 
                           <td className="p-4 font-bold text-white max-w-xs truncate">{t.teacher_name}</td>
+
+                          <td className="p-4 font-mono whitespace-nowrap">
+                            {hasWhatsappNum ? (
+                              <span className="text-emerald-300 font-bold">+{formattedWa}</span>
+                            ) : (
+                              <span className="text-gray-500 italic">Not Added</span>
+                            )}
+                          </td>
 
                           <td className="p-4 whitespace-nowrap">
                             <button
