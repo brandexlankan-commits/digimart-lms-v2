@@ -252,7 +252,7 @@ export async function GET(request: Request) {
     });
 
     // =========================================================================
-    // 2. PARSE MEETINGS DYNAMICALLY (FIXED: ENDED STATUS PRIORITY + ZOOM ID)
+    // 2. PARSE MEETINGS DYNAMICALLY (EXACT ROW ID vs ZOOM ID SEPARATION)
     // =========================================================================
     const meetMeta = buildHeaderMap(meetingTable.cols, meetingTable.rows);
     const mRowIdCol = meetMeta.findCol(["meeting id row", "row id", "id"], 0);
@@ -320,7 +320,7 @@ export async function GET(request: Request) {
           }
         }
 
-        // 🎯 Status Detection (HIGHEST PRIORITY TO "ENDED" / "CANCELLED")
+        // 🎯 Status Detection
         let mStatus = mStatusCol >= 0 ? getCellValue(row, mStatusCol).trim() : "";
         const rowStatuses: string[] = [];
         for (let i = 3; i < cells.length; i++) {
@@ -347,24 +347,24 @@ export async function GET(request: Request) {
           mStatus = rowStatuses[rowStatuses.length - 1];
         }
 
-        // 🎯 Zoom Meeting ID (9-11 digits or meet_xxx)
-        let rawZoomId = getCellValue(row, mZoomIdCol);
-        const rawRowId = getCellValue(row, mRowIdCol);
-        if (!rawZoomId) {
-          for (let i = 0; i < cells.length; i++) {
-            const val = getCellValue(row, i);
-            if (/^\d{9,11}$/.test(val.replace(/\s+/g, ""))) {
-              rawZoomId = val.replace(/\s+/g, "");
-              break;
-            }
+        // 🎯 Separate meeting_id_row ("meet_...") vs numeric Zoom ID ("81234567890")
+        let rowIdVal = getCellValue(row, mRowIdCol);
+        let zoomIdVal = getCellValue(row, mZoomIdCol);
+
+        for (let i = 0; i < cells.length; i++) {
+          const v = getCellValue(row, i).trim();
+          if (v.startsWith("meet_")) {
+            rowIdVal = v;
+          } else if (/^\d{9,11}$/.test(v.replace(/\s+/g, ""))) {
+            zoomIdVal = v.replace(/\s+/g, "");
           }
         }
 
         accounts[assignedAcc].classes.push({
-          meeting_id_row: rawRowId || rawZoomId,
+          meeting_id_row: rowIdVal || zoomIdVal,
           teacher_id: getCellValue(row, mTeacherIdCol),
           topic: getCellValue(row, mTopicCol),
-          zoom_id: rawZoomId || rawRowId,
+          zoom_id: zoomIdVal || rowIdVal,
           time: mTime || "N/A",
           duration: mDuration || "60",
           status: mStatus || "SCHEDULED",
