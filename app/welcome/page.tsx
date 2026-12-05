@@ -1,424 +1,368 @@
 "use client";
-import { useState } from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 
-interface CreatedCredentials {
-  teacher_id: string;
-  teacher_name: string;
-  username: string;
-  password: string;
-  profile_pic: string;
-  payment_status: string;
-  whatsapp_number: string;
-}
-
-export default function WelcomeLandingPage() {
+export default function TeacherWelcomePage() {
   const router = useRouter();
-  const [modalOpen, setModalOpen] = useState(false);
-  const [mode, setMode] = useState<"PAID" | "PREVIEW">("PAID");
-  const [selectedPkg, setSelectedPkg] = useState<"15_days" | "30_days">("30_days");
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [modalMode, setModalMode] = useState<"paid" | "free">("paid");
 
+  // Form States
   const [teacherName, setTeacherName] = useState("");
   const [whatsappNumber, setWhatsappNumber] = useState("");
+  const [planDays, setPlanDays] = useState<15 | 30>(30);
   const [profileFile, setProfileFile] = useState<File | null>(null);
-  const [profilePreview, setProfilePreview] = useState<string>("");
+  const [profilePreview, setProfilePreview] = useState("");
   const [slipFile, setSlipFile] = useState<File | null>(null);
 
-  const [submitting, setSubmitting] = useState(false);
+  // Submission & Credentials States
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const [createdCreds, setCreatedCreds] = useState<CreatedCredentials | null>(null);
-  const [copiedBank, setCopiedBank] = useState(false);
+  const [copiedAcc, setCopiedAcc] = useState(false);
   const [copiedCreds, setCopiedCreds] = useState(false);
+  const [createdAccount, setCreatedAccount] = useState<{
+    teacher_id: string;
+    teacher_name: string;
+    username: string;
+    password: string;
+    mode: string;
+    expiry_date: string;
+  } | null>(null);
 
-  const openOnboarding = (chosenMode: "PAID" | "PREVIEW", pkg: "15_days" | "30_days" = "30_days") => {
-    setMode(chosenMode);
-    setSelectedPkg(pkg);
+  const openRegistrationModal = (mode: "paid" | "free") => {
+    setModalMode(mode);
     setErrorMsg("");
-    setCreatedCreds(null);
-    setModalOpen(true);
+    setCreatedAccount(null);
+    setIsModalOpen(true);
   };
 
-  const handleProfileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] || null;
-    setProfileFile(file);
-    if (file) {
-      setProfilePreview(URL.createObjectURL(file));
-    } else {
-      setProfilePreview("");
-    }
+  const handleCopyAccountNo = () => {
+    navigator.clipboard.writeText("118857470946");
+    setCopiedAcc(true);
+    setTimeout(() => setCopiedAcc(false), 2000);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg("");
-    setSubmitting(true);
+
+    if (!teacherName.trim() || !whatsappNumber.trim()) {
+      setErrorMsg("කරුණාකර ඔබගේ නම සහ WhatsApp අංකය ඇතුළත් කරන්න.");
+      return;
+    }
+
+    if (modalMode === "paid" && !slipFile) {
+      setErrorMsg("කරුණාකර Payment Slip එක (JPG/PNG හෝ PDF) Upload කරන්න.");
+      return;
+    }
+
+    setIsSubmitting(true);
 
     try {
       const formData = new FormData();
-      formData.append("teacher_name", teacherName);
-      formData.append("whatsapp_number", whatsappNumber);
-      formData.append("mode", mode);
-      formData.append("package_type", selectedPkg);
-      if (profileFile) formData.append("profile_pic", profileFile);
-      if (mode === "PAID" && slipFile) formData.append("slip_file", slipFile);
+      formData.append("mode", modalMode);
+      formData.append("teacher_name", teacherName.trim());
+      formData.append("whatsapp_number", whatsappNumber.trim());
+      formData.append("plan_days", String(planDays));
+      if (profileFile) formData.append("profile_file", profileFile);
+      if (slipFile) formData.append("slip_file", slipFile);
 
       const res = await fetch("/api/register-teacher", {
         method: "POST",
         body: formData,
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+
       if (!res.ok || !data.success) {
-        setErrorMsg(data.error || "ගිණුම සැකසීමට නොහැකි විය. නැවත උත්සාහ කරන්න.");
-      } else {
-        setCreatedCreds(data.credentials);
+        setErrorMsg(data.error || `ගිණුම සැකසීමේදී දෝෂයක් සිදුවිය (Status: ${res.status}).`);
+        return;
       }
-    } catch {
-      setErrorMsg("සේවාදායකය සමඟ සම්බන්ධ වීමේ දෝෂයකි. අන්තර්ජාල සම්බන්ධතාවය පරීක්ෂා කරන්න.");
+
+      setCreatedAccount(data.credentials);
+    } catch (err: any) {
+      setErrorMsg(`සම්බන්ධතා දෝෂයකි: ${err?.message || "කරුණාකර නැවත උත්සාහ කරන්න."}`);
     } finally {
-      setSubmitting(false);
+      setIsSubmitting(false);
     }
   };
 
-  const handleDirectEnterDashboard = () => {
-    if (!createdCreds) return;
-    localStorage.setItem("teacher_id", createdCreds.teacher_id);
-    localStorage.setItem("teacher_name", createdCreds.teacher_name);
-    if (createdCreds.profile_pic) {
-      localStorage.setItem("teacher_pic", createdCreds.profile_pic);
-    }
-    if (createdCreds.payment_status === "PAID") {
-      localStorage.setItem("digimart_slip_uploaded", "true");
-    }
+  const handleDirectDashboardLogin = () => {
+    if (!createdAccount) return;
+    localStorage.setItem("teacher_id", createdAccount.teacher_id);
+    localStorage.setItem("teacher_name", createdAccount.teacher_name);
+    localStorage.setItem("teacher_username", createdAccount.username);
     router.push("/dashboard");
   };
 
-  const copyCredentialsText = () => {
-    if (!createdCreds) return;
-    const text = `🎓 *DIGIMART ZOOM CONTROL PANEL - LOGIN DETAILS*\n\n🔗 *Login Link:* https://lms.epanthiya.com/login\n👤 *Username:* ${createdCreds.username}\n🔑 *Password:* ${createdCreds.password}\n🆔 *Teacher ID:* ${createdCreds.teacher_id}\n\n_(කරුණාකර මෙම විස්තර සුරක්ෂිතව තබාගන්න)_`;
+  const handleCopyCredentials = () => {
+    if (!createdAccount) return;
+    const text = `🎉 Digimart Control Panel Login Details\n\n🌐 Portal: https://lms.epanthiya.com/login\n👤 Username: ${createdAccount.username}\n🔑 Password: ${createdAccount.password}\n🆔 Teacher ID: ${createdAccount.teacher_id}`;
     navigator.clipboard.writeText(text);
     setCopiedCreds(true);
-    setTimeout(() => setCopiedCreds(false), 2500);
+    setTimeout(() => setCopiedCreds(false), 2000);
   };
 
   return (
-    <div className="min-h-screen bg-[#050814] text-white font-sans selection:bg-blue-600/40 overflow-x-hidden">
-      {/* ANIMATED BACKGROUND GLOWS */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden">
-        <div className="absolute -top-40 -left-40 w-[500px] h-[500px] bg-blue-600/15 rounded-full blur-[130px] animate-pulse" />
-        <div className="absolute top-1/3 -right-40 w-[450px] h-[450px] bg-indigo-600/15 rounded-full blur-[130px] animate-pulse" />
-        <div className="absolute bottom-0 left-1/3 w-[400px] h-[400px] bg-emerald-600/10 rounded-full blur-[130px]" />
-      </div>
-
+    <div className="min-h-screen bg-[#070b19] text-white font-sans selection:bg-blue-600/30">
       {/* NAVBAR */}
-      <header className="relative z-20 border-b border-slate-900/80 bg-[#050814]/80 backdrop-blur-md sticky top-0">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
+      <nav className="border-b border-slate-900 bg-[#070b19]/90 backdrop-blur-md sticky top-0 z-40">
+        <div className="max-w-6xl mx-auto px-4 py-4 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center font-black text-base shadow-lg shadow-blue-600/30">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center font-black text-lg shadow-lg shadow-blue-600/30">
               D
             </div>
             <div>
-              <span className="font-black tracking-tight text-base sm:text-lg text-white">DIGIMART</span>
-              <span className="ml-1.5 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-blue-950 text-blue-400 border border-blue-800/50">
-                Control Panel
+              <span className="font-black text-base sm:text-lg tracking-tight text-white">
+                Digimart <span className="text-blue-400">Control Panel</span>
+              </span>
+              <span className="block text-[10px] text-gray-400 -mt-1">
+                Automated Zoom &amp; Recording Platform
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5">
-            <a
-              href="/login"
-              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-bold text-slate-300 transition"
-            >
-              Teacher Login ➔
-            </a>
             <button
-              onClick={() => openOnboarding("PAID", "30_days")}
-              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-black text-white shadow-lg shadow-blue-600/25 transition cursor-pointer"
+              onClick={() => router.push("/login")}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-bold text-gray-300 transition cursor-pointer"
             >
-              ⚡ දැන්ම ආරම්භ කරන්න
+              🔑 Teacher Login
+            </button>
+            <button
+              onClick={() => openRegistrationModal("paid")}
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-xs font-black text-white shadow-lg shadow-blue-600/25 transition cursor-pointer"
+            >
+              🚀 Get Started
             </button>
           </div>
         </div>
-      </header>
+      </nav>
 
       {/* HERO SECTION */}
-      <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 pt-12 pb-16 md:pt-20 md:pb-24">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
-          {/* LEFT COPY */}
-          <div className="lg:col-span-7 space-y-6 text-center lg:text-left">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-950/70 border border-blue-800/60 text-blue-300 text-xs font-bold shadow-inner">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-              <span>ශ්‍රී ලංකාවේ ගුරුවරුන් 560+ කට අධික පිරිසකගේ විශ්වාසය</span>
-            </div>
+      <section className="max-w-6xl mx-auto px-4 pt-12 pb-16 text-center space-y-6">
+        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-950/80 border border-blue-800/70 text-blue-300 text-xs font-bold">
+          <span>⚡</span>
+          <span>ලංකාවේ ගුරුභවතුන් සඳහාම නිර්මාණය කළ ස්වයංක්‍රීය Zoom Control Panel එක</span>
+        </div>
 
-            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black leading-[1.15] tracking-tight">
-              ඔබගේ Online පන්ති සඳහා{" "}
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-indigo-400">
-                Smart Zoom Control Panel
-              </span>{" "}
-              එකක්!
-            </h1>
+        <h1 className="text-3xl sm:text-5xl font-black leading-tight max-w-4xl mx-auto text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-blue-400">
+          වෙනම Zoom Pro Account ගන්න ඕනේ නෑ — තත්පර 10න් ඔබේම Control Panel එකෙන් Classes පටන් ගන්න!
+        </h1>
 
-            <p className="text-sm sm:text-base text-slate-400 leading-relaxed max-w-2xl mx-auto lg:mx-0">
-              පැය 40 කාල සීමාවක් නැත! Host Key හෝ වෙනම Zoom Accounts වලට Log වෙවී කරදර වෙන්න ඕනෙත් නැත.{" "}
-              <strong className="text-slate-200">Unlimited Cloud Recording</strong> සහ{" "}
-              <strong className="text-slate-200">1-Click Instant Class Start</strong> සමඟ ඔබේ නමින්ම පන්ති පවත්වන්න.
-            </p>
+        <p className="text-sm sm:text-base text-gray-400 max-w-2xl mx-auto leading-relaxed">
+          300 Participants Zoom Pro පහසුකම, ස්වයංක්‍රීය Cloud Recording Links, සහ ඔබේ නමින්ම පන්ති පැවැත්වීමේ හැකියාව එකම Dashboard එකකින්.
+        </p>
 
-            {/* PRIMARY & SECONDARY CTAs */}
-            <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3.5 pt-2">
-              <button
-                onClick={() => openOnboarding("PAID", "30_days")}
-                className="w-full sm:w-auto px-7 py-4 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-black text-sm shadow-2xl shadow-blue-600/30 transition-all transform hover:-translate-y-0.5 cursor-pointer flex items-center justify-center gap-2"
-              >
-                <span>🚀 දැන්ම පැකේජය ලබාගන්න (Instant Active)</span>
-              </button>
+        {/* DUAL CTA BUTTONS */}
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-2">
+          <button
+            onClick={() => openRegistrationModal("paid")}
+            className="w-full sm:w-auto px-7 py-4 rounded-2xl bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-500 hover:to-emerald-500 text-white font-black text-sm shadow-2xl shadow-blue-600/30 transition-all cursor-pointer flex items-center justify-center gap-2"
+          >
+            <span>💳</span>
+            <span>දැන්ම Account එක සාදා Active කරගන්න</span>
+          </button>
 
-              <button
-                onClick={() => openOnboarding("PREVIEW")}
-                className="w-full sm:w-auto px-6 py-4 rounded-2xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-slate-200 font-bold text-xs sm:text-sm transition-all cursor-pointer flex items-center justify-center gap-2"
-              >
-                <span>👀 නොමිලේ ගිණුමක් සාදා Dashboard බලන්න</span>
-              </button>
-            </div>
+          <button
+            onClick={() => openRegistrationModal("free")}
+            className="w-full sm:w-auto px-6 py-4 rounded-2xl bg-purple-950/60 hover:bg-purple-900/70 border border-purple-700/70 text-purple-200 font-bold text-sm transition-all cursor-pointer flex items-center justify-center gap-2"
+          >
+            <span>👀</span>
+            <span>නොමිලේ ගිණුමක් සාදා Dashboard එක බලන්න</span>
+          </button>
+        </div>
+      </section>
 
-            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-5 pt-2 text-xs text-slate-400 font-medium">
-              <span className="flex items-center gap-1.5">✅ තත්පර 30න් Account Active</span>
-              <span className="flex items-center gap-1.5">✅ 24/7 WhatsApp Support</span>
-              <span className="flex items-center gap-1.5">✅ HD Cloud Recordings</span>
-            </div>
+      {/* DEMO VIDEO SECTION */}
+      <section className="max-w-4xl mx-auto px-4 pb-16">
+        <div className="bg-[#0b132b] border border-slate-800 rounded-3xl p-4 sm:p-6 shadow-2xl space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm sm:text-base font-black text-blue-300 flex items-center gap-2">
+              <span>🎥</span> Control Panel එක වැඩ කරන ආකාරය (1 Min Demo)
+            </h2>
+            <span className="text-[11px] text-gray-400 font-mono">YouTube Tutorial</span>
           </div>
-
-          {/* RIGHT INTERACTIVE MOCKUP PREVIEW */}
-          <div className="lg:col-span-5">
-            <div className="relative mx-auto max-w-md">
-              <div className="absolute -inset-1 bg-gradient-to-r from-blue-600 via-cyan-500 to-indigo-600 rounded-3xl blur opacity-30 animate-pulse" />
-              <div className="relative bg-[#0b132b] border border-slate-800 rounded-3xl p-5 shadow-2xl space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center font-black text-sm">
-                      N
-                    </div>
-                    <div>
-                      <p className="text-xs font-black text-white">ආයුබෝවන්, Nuwan Sir! 👋</p>
-                      <p className="text-[10px] text-emerald-400 font-bold">● Active Pro Control Panel</p>
-                    </div>
-                  </div>
-                  <span className="text-[10px] font-mono bg-slate-950 px-2.5 py-1 rounded-lg text-blue-400 border border-slate-800">
-                    100 Pro
-                  </span>
-                </div>
-
-                {/* Live Class Card Animation */}
-                <div className="bg-slate-950/90 border border-blue-900/40 rounded-2xl p-4 space-y-3">
-                  <div className="flex justify-between items-center">
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800/50 animate-pulse">
-                      ● READY TO START
-                    </span>
-                    <span className="text-[10px] text-slate-400 font-mono">⏳ 02 Hrs 00 Min</span>
-                  </div>
-                  <p className="text-xs font-bold text-slate-100">2026 A/L Theory - Special Revision Class</p>
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    <div className="py-2 rounded-xl bg-blue-600 text-center text-[11px] font-black text-white shadow-md">
-                      ▶️ Start Class (1-Click)
-                    </div>
-                    <div className="py-2 rounded-xl bg-emerald-600/20 border border-emerald-600/40 text-center text-[11px] font-bold text-emerald-300">
-                      📋 Copy Student Link
-                    </div>
-                  </div>
-                </div>
-
-                {/* Auto Cloud Recording Card */}
-                <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-lg">☁️</span>
-                    <div>
-                      <p className="text-[11px] font-bold text-slate-200">Auto HD Cloud Recording</p>
-                      <p className="text-[10px] text-slate-400">පන්තිය අවසන් වූ පසු Dashboard එකටම ලැබේ</p>
-                    </div>
-                  </div>
-                  <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950/80 px-2 py-1 rounded-lg border border-emerald-800/40">
-                    FREE
-                  </span>
-                </div>
-              </div>
-            </div>
+          <div className="aspect-video w-full rounded-2xl overflow-hidden border border-slate-800 bg-slate-950">
+            <iframe
+              className="w-full h-full"
+              src="https://www.youtube.com/embed/4vaWvjBITII"
+              title="Digimart Control Panel Demo"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowFullScreen
+            />
           </div>
         </div>
       </section>
 
       {/* FEATURES GRID */}
-      <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 py-12 border-t border-slate-900/80">
-        <div className="text-center max-w-2xl mx-auto mb-10 space-y-2">
-          <h2 className="text-2xl sm:text-3xl font-black text-white">ඇයි ගුරුවරුන් Digimart තෝරාගන්නේ?</h2>
-          <p className="text-xs sm:text-sm text-slate-400">
-            සාමාන්‍ය Zoom ගිණුමකට වඩා ඔබේ කාලය සහ මුදල් ඉතිරි කරන සුවිශේෂී පහසුකම්
-          </p>
-        </div>
-
+      <section className="max-w-6xl mx-auto px-4 pb-16">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[
             {
+              icon: "🚀",
+              title: "300 Participants Zoom Pro",
+              desc: "මිනිත්තු 40 Limit නැතුව පැය ගණනක් වුවද සිසුන් 300ක් දක්වා බාධාවකින් තොරව පන්ති පවත්වන්න.",
+            },
+            {
+              icon: "🎬",
+              title: "Auto Cloud Recordings",
+              desc: "පන්තිය අවසන් වූ පසු Recording Link එක ස්වයංක්‍රීයවම Dashboard එකට ලැබේ — 1-Click Copy කර ළමයින්ට යවන්න.",
+            },
+            {
               icon: "⚡",
-              title: "Zero-Delay Start",
-              desc: "Zoom එකට වෙනම Log වෙන්න හෝ Host Key ගහන්න ඕනේ නෑ. Dashboard එකේ Start button එක එබූ සැණින් Host ලෙස පන්තිය ඇරඹේ.",
+              title: "10-Second Scheduling",
+              desc: "දිනය, වේලාව සහ පන්තියේ නම දී තත්පර 10න් Zoom Link එක හදාගන්න.",
             },
             {
-              icon: "☁️",
-              title: "Unlimited Cloud Recording",
-              desc: "පරිගණකයේ Hard Disk පිරෙන්නේ නැත. පන්තිය අවසන් වූ පසු High-Speed Cloud Link එකක් Dashboard එකටම ස්වයංක්‍රීයව ලැබේ.",
-            },
-            {
-              icon: "♾️",
-              title: "24 Hours Non-Stop",
-              desc: "මිනිත්තු 40න් කැඩෙන්නේ නැත. එක දිගට පැය 24ක් වුවද කිසිදු බාධාවකින් තොරව පන්ති පැවැත්විය හැක.",
-            },
-            {
-              icon: "📲",
-              title: "1-Click WhatsApp Share",
-              desc: "සිසුන්ට යැවිය යුතු Meeting ID, Passcode සහ Join Link එක ලස්සනට සැකසී එක Click එකකින් Copy කරගත හැක.",
+              icon: "🛡️",
+              title: "Instant Slip Activation",
+              desc: "Bank Slip එක Upload කළ සැණින් ඔබේ Account එක ස්වයංක්‍රීයව Active වී පන්ති ආරම්භ කළ හැක.",
             },
           ].map((feat, i) => (
             <div
               key={i}
-              className="bg-[#0b132b]/80 hover:bg-[#0e1938] border border-slate-800/80 p-5 rounded-2xl transition-all hover:-translate-y-1 space-y-2.5"
+              className="bg-[#0b132b]/90 border border-slate-800/90 p-5 rounded-3xl space-y-2.5 shadow-xl"
             >
-              <div className="w-11 h-11 rounded-xl bg-blue-950/80 border border-blue-800/40 flex items-center justify-center text-xl">
-                {feat.icon}
-              </div>
-              <h3 className="text-sm font-black text-slate-100">{feat.title}</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">{feat.desc}</p>
+              <span className="text-2xl block">{feat.icon}</span>
+              <h3 className="text-sm font-black text-white">{feat.title}</h3>
+              <p className="text-xs text-gray-400 leading-relaxed">{feat.desc}</p>
             </div>
           ))}
         </div>
       </section>
 
-      {/* PRICING SECTION */}
-      <section id="pricing" className="relative z-10 max-w-5xl mx-auto px-4 sm:px-6 py-14">
-        <div className="text-center max-w-xl mx-auto mb-10 space-y-2">
-          <h2 className="text-2xl sm:text-3xl font-black text-white">සරල සහ පැහැදිලි පැකේජ ගාස්තු</h2>
-          <p className="text-xs sm:text-sm text-slate-400">
-            Bank Slip එක Upload කළ සැණින් ඔබගේ ගිණුම ස්වයංක්‍රීයව සක්‍රීය (Active) වේ!
-          </p>
+      {/* PRICING PLANS */}
+      <section className="max-w-4xl mx-auto px-4 pb-20">
+        <div className="text-center mb-8 space-y-2">
+          <h2 className="text-2xl font-black text-white">සරල සහ පහසු පැකේජ (Packages)</h2>
+          <p className="text-xs text-gray-400">ඔබට ගැලපෙන පැකේජය තෝරා දැන්ම ආරම්භ කරන්න</p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* 15 DAYS PACKAGE */}
-          <div className="bg-[#0b132b] border border-slate-800 rounded-3xl p-6 sm:p-8 flex flex-col justify-between space-y-6">
-            <div className="space-y-3">
-              <span className="text-[11px] font-bold uppercase px-3 py-1 rounded-full bg-slate-900 text-blue-400 border border-slate-800">
-                15 Days Starter Plan
-              </span>
-              <div className="flex items-baseline gap-2 pt-2">
-                <span className="text-3xl sm:text-4xl font-black text-white">LKR 700</span>
-                <span className="text-xs text-slate-400">/ දින 15ක් සඳහා</span>
-              </div>
-              <ul className="space-y-2.5 pt-3 text-xs text-slate-300">
-                <li>✅ සිසුන් 100 දෙනෙකු දක්වා (100 Participants)</li>
-                <li>✅ Unlimited Cloud Recordings</li>
-                <li>✅ Dedicated Zoom Control Panel</li>
-                <li>✅ Instant Activation (Slip Upload කළ සැණින්)</li>
-              </ul>
+          {/* 15 DAYS PLAN */}
+          <div className="bg-[#0b132b] border border-slate-800 rounded-3xl p-6 space-y-5 shadow-xl">
+            <div>
+              <span className="text-xs font-bold text-blue-400 uppercase">Starter Package</span>
+              <h3 className="text-3xl font-black text-white mt-1">
+                LKR 700 <span className="text-xs font-normal text-gray-400">/ 15 Days</span>
+              </h3>
             </div>
+            <ul className="space-y-2 text-xs text-gray-300">
+              <li>✅ 300 Participants Zoom Pro Access</li>
+              <li>✅ Unlimited Classes for 15 Days</li>
+              <li>✅ Automatic Cloud Recordings</li>
+              <li>✅ 24/7 Technical Support</li>
+            </ul>
             <button
-              onClick={() => openOnboarding("PAID", "15_days")}
-              className="w-full py-3.5 rounded-2xl bg-slate-800 hover:bg-blue-600 text-white font-black text-xs transition cursor-pointer"
+              onClick={() => {
+                setPlanDays(15);
+                openRegistrationModal("paid");
+              }}
+              className="w-full py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs transition cursor-pointer"
             >
-              🚀 LKR 700 පැකේජය ලබාගන්න
+              15 Days පැකේජය තෝරන්න ➔
             </button>
           </div>
 
-          {/* 30 DAYS POPULAR PACKAGE */}
-          <div className="bg-gradient-to-b from-blue-950/60 to-[#0b132b] border-2 border-blue-500/70 rounded-3xl p-6 sm:p-8 flex flex-col justify-between space-y-6 relative shadow-2xl shadow-blue-900/20">
-            <div className="absolute -top-3.5 right-6 bg-blue-600 text-white text-[10px] font-black px-3 py-1 rounded-full uppercase tracking-wider shadow-lg">
-              🔥 Most Popular
+          {/* 30 DAYS PLAN */}
+          <div className="bg-gradient-to-b from-blue-950/60 to-[#0b132b] border-2 border-blue-500/60 rounded-3xl p-6 space-y-5 shadow-2xl relative">
+            <span className="absolute top-4 right-4 bg-emerald-500 text-slate-950 font-black text-[10px] px-2.5 py-1 rounded-full">
+              MOST POPULAR
+            </span>
+            <div>
+              <span className="text-xs font-bold text-emerald-400 uppercase">Monthly Pro Package</span>
+              <h3 className="text-3xl font-black text-white mt-1">
+                LKR 1,400 <span className="text-xs font-normal text-gray-400">/ 30 Days</span>
+              </h3>
             </div>
-            <div className="space-y-3">
-              <span className="text-[11px] font-bold uppercase px-3 py-1 rounded-full bg-blue-900/50 text-blue-300 border border-blue-700/50">
-                30 Days Full Pro Plan
-              </span>
-              <div className="flex items-baseline gap-2 pt-2">
-                <span className="text-3xl sm:text-4xl font-black text-white">LKR 1,400</span>
-                <span className="text-xs text-slate-400">/ දින 30ක් සඳහා</span>
-              </div>
-              <ul className="space-y-2.5 pt-3 text-xs text-slate-200">
-                <li>✅ සිසුන් 100 දෙනෙකු දක්වා (100 Participants)</li>
-                <li>✅ Unlimited HD Cloud Recordings</li>
-                <li>✅ Dedicated Zoom Control Panel</li>
-                <li>✅ Instant Activation + 24/7 Priority Support</li>
-              </ul>
-            </div>
+            <ul className="space-y-2 text-xs text-gray-300">
+              <li>✅ 300 Participants Zoom Pro Access</li>
+              <li>✅ Unlimited Classes for 30 Days</li>
+              <li>✅ Automatic Cloud Recordings</li>
+              <li>✅ Priority Support &amp; Instant Setup</li>
+            </ul>
             <button
-              onClick={() => openOnboarding("PAID", "30_days")}
-              className="w-full py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs shadow-lg shadow-blue-600/30 transition cursor-pointer"
+              onClick={() => {
+                setPlanDays(30);
+                openRegistrationModal("paid");
+              }}
+              className="w-full py-3 rounded-xl bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-500 hover:to-emerald-500 text-white font-black text-xs shadow-lg transition cursor-pointer"
             >
-              ⚡ LKR 1,400 පැකේජය දැන්ම Active කරගන්න
+              30 Days පැකේජය තෝරන්න ➔
             </button>
           </div>
         </div>
       </section>
 
-      {/* ONBOARDING / REGISTRATION MODAL */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-[#0b132b] border border-slate-800 rounded-3xl max-w-lg w-full p-5 sm:p-7 shadow-2xl relative my-auto space-y-5">
+      {/* REGISTRATION / ONBOARDING MODAL */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-[#0b132b] border border-slate-800 w-full max-w-lg rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl relative my-auto">
             <button
-              onClick={() => setModalOpen(false)}
-              className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center text-xs font-bold cursor-pointer"
+              onClick={() => setIsModalOpen(false)}
+              className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-800 text-gray-400 hover:text-white text-xs flex items-center justify-center cursor-pointer"
             >
               ✕
             </button>
 
-            {!createdCreds ? (
+            {!createdAccount ? (
               <>
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setMode("PAID")}
-                      className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition ${
-                        mode === "PAID"
-                          ? "bg-blue-600 text-white"
-                          : "bg-slate-900 text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      💳 Instant Activation (Pay & Start)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMode("PREVIEW")}
-                      className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition ${
-                        mode === "PREVIEW"
-                          ? "bg-purple-600 text-white"
-                          : "bg-slate-900 text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      👀 Free Preview Account
-                    </button>
-                  </div>
-                  <h3 className="text-lg font-black text-white pt-2">
-                    {mode === "PAID"
+                {/* MODE SWITCHER TABS */}
+                <div className="flex items-center gap-2 pr-8">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalMode("paid");
+                      setErrorMsg("");
+                    }}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      modalMode === "paid"
+                        ? "bg-blue-600 text-white shadow-md"
+                        : "bg-slate-900 text-gray-400 hover:text-white"
+                    }`}
+                  >
+                    💳 Instant Activation (Pay &amp; Start)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalMode("free");
+                      setErrorMsg("");
+                    }}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      modalMode === "free"
+                        ? "bg-purple-600 text-white shadow-md"
+                        : "bg-slate-900 text-gray-400 hover:text-white"
+                    }`}
+                  >
+                    👀 Free Preview Account
+                  </button>
+                </div>
+
+                <div>
+                  <h3 className="text-lg font-black text-white">
+                    {modalMode === "paid"
                       ? "ඔබගේ Control Panel ගිණුම සාදා සක්‍රීය කරගන්න"
                       : "නොමිලේ ගිණුමක් සාදා Dashboard එක බලන්න"}
                   </h3>
-                  <p className="text-xs text-slate-400">
-                    {mode === "PAID"
+                  <p className="text-[11px] text-gray-400 mt-0.5">
+                    {modalMode === "paid"
                       ? "Bank Slip එක Upload කළ සැණින් ඔබට Login විස්තර ලැබී පන්ති ආරම්භ කළ හැක."
                       : "මුදල් ගෙවීමට පෙර Dashboard එක ඇතුළත පහසුකම් පරීක්ෂා කර බැලිය හැක."}
                   </p>
                 </div>
 
                 {errorMsg && (
-                  <div className="p-3 rounded-xl bg-rose-950/80 border border-rose-800 text-rose-300 text-xs font-bold">
+                  <div className="p-3 rounded-xl bg-rose-950/90 border border-rose-700 text-rose-200 text-xs font-medium">
                     ⚠️ {errorMsg}
                   </div>
                 )}
 
-                <form onSubmit={handleSubmit} className="space-y-4">
+                <form onSubmit={handleSubmit} className="space-y-3.5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                      <label className="block text-[11px] font-bold text-gray-300 mb-1">
                         ඔබගේ නම (Teacher Name) *
                       </label>
                       <input
@@ -427,12 +371,12 @@ export default function WelcomeLandingPage() {
                         value={teacherName}
                         onChange={(e) => setTeacherName(e.target.value)}
                         placeholder="උදා: Nuwan Sameera"
-                        className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
+                        className="w-full px-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                      <label className="block text-[11px] font-bold text-gray-300 mb-1">
                         WhatsApp අංකය *
                       </label>
                       <input
@@ -440,115 +384,126 @@ export default function WelcomeLandingPage() {
                         required
                         value={whatsappNumber}
                         onChange={(e) => setWhatsappNumber(e.target.value)}
-                        placeholder="0771234567"
-                        className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white font-mono focus:outline-none focus:border-blue-500"
+                        placeholder="07XXXXXXXX"
+                        className="w-full px-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white font-mono focus:outline-none focus:border-blue-500"
                       />
                     </div>
                   </div>
 
-                  {/* PROFILE PICTURE UPLOAD */}
+                  {/* OPTIONAL PROFILE PICTURE */}
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                    <label className="block text-[11px] font-bold text-gray-300 mb-1">
                       Profile Picture (Optional - Dashboard එකේ පෙන්වීමට)
                     </label>
-                    <div className="flex items-center gap-3 bg-slate-950 border border-slate-800 p-2.5 rounded-xl">
+                    <div className="flex items-center gap-3 bg-slate-950 border border-slate-800 p-2 rounded-xl">
                       {profilePreview ? (
                         <img
                           src={profilePreview}
                           alt="Preview"
-                          className="w-10 h-10 rounded-xl object-cover border border-blue-500"
+                          className="w-10 h-10 rounded-lg object-cover border border-slate-700"
                         />
                       ) : (
-                        <div className="w-10 h-10 rounded-xl bg-slate-900 flex items-center justify-center text-sm">
-                          🖼️
+                        <div className="w-10 h-10 rounded-lg bg-slate-900 flex items-center justify-center text-sm">
+                          👤
                         </div>
                       )}
                       <input
                         type="file"
                         accept="image/*"
-                        onChange={handleProfileChange}
-                        className="text-xs text-slate-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-slate-800 file:text-blue-400 hover:file:bg-slate-700 cursor-pointer"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0] || null;
+                          setProfileFile(f);
+                          if (f) setProfilePreview(URL.createObjectURL(f));
+                        }}
+                        className="text-xs text-gray-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-slate-800 file:text-blue-400 cursor-pointer"
                       />
                     </div>
                   </div>
 
-                  {/* BANK DETAILS & SLIP UPLOAD (ONLY FOR PAID MODE) */}
-                  {mode === "PAID" && (
-                    <div className="space-y-3 pt-1">
-                      <div className="grid grid-cols-2 gap-2">
+                  {/* PAID MODE EXTRA FIELDS */}
+                  {modalMode === "paid" && (
+                    <>
+                      {/* PLAN SELECTOR */}
+                      <div className="grid grid-cols-2 gap-3">
                         <button
                           type="button"
-                          onClick={() => setSelectedPkg("15_days")}
-                          className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
-                            selectedPkg === "15_days"
-                              ? "bg-blue-950/60 border-blue-500 text-white"
-                              : "bg-slate-950 border-slate-800 text-slate-400"
+                          onClick={() => setPlanDays(15)}
+                          className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                            planDays === 15
+                              ? "bg-blue-950/70 border-blue-500"
+                              : "bg-slate-950 border-slate-800 hover:border-slate-700"
                           }`}
                         >
-                          <p className="text-[10px] font-bold">15 Days Plan</p>
-                          <p className="text-sm font-black text-blue-400">LKR 700</p>
+                          <span className="text-[11px] text-gray-400 block">15 Days Plan</span>
+                          <span className="text-sm font-black text-blue-400">LKR 700</span>
                         </button>
+
                         <button
                           type="button"
-                          onClick={() => setSelectedPkg("30_days")}
-                          className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
-                            selectedPkg === "30_days"
-                              ? "bg-blue-950/60 border-blue-500 text-white"
-                              : "bg-slate-950 border-slate-800 text-slate-400"
+                          onClick={() => setPlanDays(30)}
+                          className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                            planDays === 30
+                              ? "bg-blue-950/70 border-blue-500"
+                              : "bg-slate-950 border-slate-800 hover:border-slate-700"
                           }`}
                         >
-                          <p className="text-[10px] font-bold">30 Days Plan</p>
-                          <p className="text-sm font-black text-emerald-400">LKR 1,400</p>
+                          <span className="text-[11px] text-gray-400 block">30 Days Plan</span>
+                          <span className="text-sm font-black text-emerald-400">LKR 1,400</span>
                         </button>
                       </div>
 
-                      {/* BANK ACCOUNT CARD */}
-                      <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 space-y-1.5 text-xs">
-                        <div className="flex justify-between items-center">
-                          <span className="font-bold text-amber-400">🏦 Sampath Bank Details</span>
+                      {/* UPDATED SAMPATH BANK DETAILS (RAMBUKKANA BRANCH) */}
+                      <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-black text-amber-400 flex items-center gap-1.5">
+                            <span>🏛️</span> Sampath Bank Details
+                          </span>
                           <button
                             type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText("105557536154");
-                              setCopiedBank(true);
-                              setTimeout(() => setCopiedBank(false), 2000);
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-blue-300 cursor-pointer"
+                            onClick={handleCopyAccountNo}
+                            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-gray-300 cursor-pointer"
                           >
-                            {copiedBank ? "✅ Copied!" : "📋 Copy Acc No"}
+                            {copiedAcc ? "✅ Copied!" : "📋 Copy Acc No"}
                           </button>
                         </div>
-                        <p className="font-mono text-sm font-black text-white">1055 5753 6154</p>
-                        <p className="text-[11px] text-slate-400">Name: S D N S Deshapriya | Branch: Mawanella</p>
+                        <p className="text-base font-mono font-black text-white tracking-wide">
+                          1188 5747 0946
+                        </p>
+                        <p className="text-[11px] text-gray-400">
+                          Name: <strong className="text-gray-200">S.D.Nuwan Sameera Deshapriya</strong> | Branch: <strong className="text-gray-200">Rambukkana Branch</strong>
+                        </p>
                       </div>
 
+                      {/* PAYMENT SLIP UPLOAD */}
                       <div>
                         <label className="block text-[11px] font-bold text-emerald-400 mb-1">
                           Payment Slip එක Upload කරන්න (Image / PDF) *
                         </label>
-                        <input
-                          type="file"
-                          required
-                          accept="image/*,.pdf"
-                          onChange={(e) => setSlipFile(e.target.files?.[0] || null)}
-                          className="w-full p-2.5 bg-slate-950 border border-emerald-800/60 rounded-xl text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-600 file:text-white cursor-pointer"
-                        />
+                        <div className="bg-slate-950 border border-emerald-800/60 p-2.5 rounded-xl">
+                          <input
+                            type="file"
+                            accept="image/*,.pdf"
+                            required
+                            onChange={(e) => setSlipFile(e.target.files?.[0] || null)}
+                            className="w-full text-xs text-gray-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-600 file:text-white cursor-pointer"
+                          />
+                        </div>
                       </div>
-                    </div>
+                    </>
                   )}
 
                   <button
                     type="submit"
-                    disabled={submitting}
-                    className={`w-full py-3.5 rounded-2xl font-black text-xs text-white shadow-xl transition cursor-pointer ${
-                      mode === "PAID"
+                    disabled={isSubmitting}
+                    className={`w-full py-3.5 rounded-2xl font-black text-xs text-white shadow-xl transition cursor-pointer disabled:opacity-50 ${
+                      modalMode === "paid"
                         ? "bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-500 hover:to-emerald-500"
-                        : "bg-purple-600 hover:bg-purple-500"
+                        : "bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500"
                     }`}
                   >
-                    {submitting
-                      ? "⚙️ ගිණුම සකසමින් පවතී..."
-                      : mode === "PAID"
+                    {isSubmitting
+                      ? "⏳ ගිණුම සකසමින් පවතී..."
+                      : modalMode === "paid"
                       ? "✅ Slip Upload කර දැන්ම Active කරන්න"
                       : "👀 Free Preview ගිණුම සාදන්න"}
                   </button>
@@ -556,50 +511,47 @@ export default function WelcomeLandingPage() {
               </>
             ) : (
               /* SUCCESS CREDENTIALS SCREEN */
-              <div className="space-y-5 text-center py-2">
-                <div className="w-14 h-14 rounded-2xl bg-emerald-950 border border-emerald-700 text-emerald-400 flex items-center justify-center text-2xl mx-auto shadow-lg">
+              <div className="space-y-4 text-center py-2">
+                <div className="w-14 h-14 rounded-2xl bg-emerald-950 border border-emerald-700 text-emerald-400 text-2xl flex items-center justify-center mx-auto">
                   🎉
                 </div>
-                <div className="space-y-1">
-                  <h3 className="text-lg font-black text-white">ඔබගේ ගිණුම සාර්ථකව සැකසුණා!</h3>
-                  <p className="text-xs text-slate-400">
-                    පහත Login විස්තර Copy කර සුරක්ෂිතව තබාගන්න. ඔබට දැන්ම Control Panel එකට පිවිසිය හැක.
+
+                <div>
+                  <h3 className="text-lg font-black text-emerald-400">
+                    ඔබගේ ගිණුම සාර්ථකව සකසා අවසන්!
+                  </h3>
+                  <p className="text-xs text-gray-400 mt-1">
+                    පහත Username සහ Password සුරක්ෂිතව තබාගන්න (ඔබගේ WhatsApp අංකයටද එවනු ලැබේ).
                   </p>
                 </div>
 
-                <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 text-left font-mono text-xs space-y-2">
+                <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-2.5 text-left font-mono text-xs">
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Teacher ID:</span>
-                    <span className="text-blue-400 font-bold">{createdCreds.teacher_id}</span>
+                    <span className="text-gray-400">Teacher ID:</span>
+                    <span className="text-amber-400 font-bold">{createdAccount.teacher_id}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Username:</span>
-                    <span className="text-emerald-400 font-black">{createdCreds.username}</span>
+                    <span className="text-gray-400">Username:</span>
+                    <span className="text-blue-400 font-bold">{createdAccount.username}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Password:</span>
-                    <span className="text-amber-400 font-black">{createdCreds.password}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Status:</span>
-                    <span className="text-white font-bold">
-                      {createdCreds.payment_status === "PAID" ? "✅ Active (Slip Under Review)" : "👀 Preview Mode (Unpaid)"}
-                    </span>
+                    <span className="text-gray-400">Password:</span>
+                    <span className="text-emerald-400 font-bold">{createdAccount.password}</span>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <button
-                    onClick={copyCredentialsText}
+                    onClick={handleCopyCredentials}
                     className="py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs transition cursor-pointer"
                   >
-                    {copiedCreds ? "✅ විස්තර Copy විය!" : "📋 Login විස්තර Copy කරන්න"}
+                    {copiedCreds ? "✅ Copied!" : "📋 Copy Login Details"}
                   </button>
                   <button
-                    onClick={handleDirectEnterDashboard}
-                    className="py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs shadow-lg shadow-blue-600/25 transition cursor-pointer"
+                    onClick={handleDirectDashboardLogin}
+                    className="py-3 rounded-xl bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-500 hover:to-emerald-500 text-white font-black text-xs shadow-lg transition cursor-pointer"
                   >
-                    🚀 Control Panel එකට පිවිසෙන්න
+                    🚀 Dashboard එකට යන්න ➔
                   </button>
                 </div>
               </div>
