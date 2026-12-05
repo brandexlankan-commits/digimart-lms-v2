@@ -54,6 +54,7 @@ interface TeacherExpiry {
   "Slip URL"?: string;
   last_slip_url?: string;
   slip_uploaded_at?: string;
+  whatsapp_number?: string;
 }
 
 interface ZoomProCheckReport {
@@ -465,7 +466,8 @@ export default function AdminPoolPage() {
     return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
   };
 
-  const handleCopyReminder = (teacherName: string, teacherId: string, daysLeft: number | null) => {
+  // 🎯 Build Personalized Reminder Message Helper
+  const buildReminderMessage = (teacherName: string, teacherId: string, daysLeft: number | null) => {
     let daysText = "";
     if (daysLeft === null) {
       daysText = "ලඟදීම Expire වීමට නියමිතව";
@@ -492,7 +494,7 @@ Digimart LMS සමඟ අඛණ්ඩව රැඳී සිටින ඔබ �
 • 15 Days Extension: ~LKR 700~ ➔ *LKR 500 පමණයි!* (රු. 200ක ඉතිරියක්)
 • 30 Days Extension: ~LKR 1,400~ ➔ *LKR 1,000 පමණයි!* (රු. 400ක ඉතිරියක්)`;
 
-    const reminderMsg = `👋 *Hi ${teacherName}!* (Teacher ID: ${teacherId})
+    return `👋 *Hi ${teacherName}!* (Teacher ID: ${teacherId})
 
 🔔 *Digimart LMS - Package Renewal Reminder*
 
@@ -517,10 +519,9 @@ ${pricingSection}
 (නැතහොත් මෙම WhatsApp අංකයට Slip එක එවන්න)
 
 *Thank you for choosing Digimart LMS!* ✨`;
+  };
 
-    navigator.clipboard.writeText(reminderMsg);
-    setCopiedTeacherId(teacherId);
-
+  const markTeacherReminded = (teacherId: string) => {
     setRemindedTeacherIds((prev) => {
       if (!prev.includes(teacherId)) {
         const updated = [...prev, teacherId];
@@ -534,10 +535,36 @@ ${pricingSection}
       }
       return prev;
     });
+  };
+
+  // Existing Copy Reminder Function (Unchanged)
+  const handleCopyReminder = (teacherName: string, teacherId: string, daysLeft: number | null) => {
+    const reminderMsg = buildReminderMessage(teacherName, teacherId, daysLeft);
+    navigator.clipboard.writeText(reminderMsg);
+    setCopiedTeacherId(teacherId);
+    markTeacherReminded(teacherId);
 
     setTimeout(() => {
       setCopiedTeacherId(null);
     }, 2000);
+  };
+
+  // 🎯 Additional Brave WhatsApp Business Web 1-Click Open Function
+  const handleOpenWhatsAppWebReminder = (teacher: TeacherExpiry, daysLeft: number | null) => {
+    const rawNum = String(teacher.whatsapp_number || "").replace(/\D/g, "");
+    if (!rawNum) return;
+
+    const formattedPhone = rawNum.startsWith("0") && rawNum.length === 10
+      ? "94" + rawNum.slice(1)
+      : rawNum.length === 9 && rawNum.startsWith("7")
+      ? "94" + rawNum
+      : rawNum;
+
+    const reminderMsg = buildReminderMessage(teacher.teacher_name, teacher.teacher_id, daysLeft);
+    markTeacherReminded(teacher.teacher_id);
+
+    const waWebUrl = `https://web.whatsapp.com/send?phone=${formattedPhone}&text=${encodeURIComponent(reminderMsg)}`;
+    window.open(waWebUrl, "_blank", "noopener,noreferrer");
   };
 
   const handleCopyTeacherIdOnly = (teacherId: string) => {
@@ -1928,6 +1955,7 @@ ${pricingSection}
                       const isCopied = copiedTeacherId === t.teacher_id;
                       const isIdCopied = copiedIdOnly === t.teacher_id;
                       const isUsernameCopied = copiedUsername === t.username;
+                      const hasWhatsappNum = Boolean(t.whatsapp_number && t.whatsapp_number.trim());
 
                       let statusBadge = null;
                       if (days === null) {
@@ -1990,20 +2018,35 @@ ${pricingSection}
                           <td className="p-4 whitespace-nowrap">{statusBadge}</td>
 
                           <td className="p-4 whitespace-nowrap">
-                            <button 
-                              onClick={() => handleCopyReminder(t.teacher_name, t.teacher_id, days)}
-                              className={`px-3 py-1.5 border text-[11px] font-bold rounded-xl transition-all inline-flex items-center gap-1.5 cursor-pointer shadow-sm ${
-                                isCopied
-                                  ? "bg-emerald-600 border-emerald-400 text-white font-black"
-                                  : isReminded
-                                  ? "bg-emerald-950/50 border-emerald-800/70 text-emerald-300"
-                                  : (days !== null && days <= 7)
-                                  ? "bg-amber-600 hover:bg-amber-500 text-slate-950 font-black animate-pulse"
-                                  : "bg-slate-900 hover:bg-slate-800 text-emerald-400 border-slate-700"
-                              }`}
-                            >
-                              {isCopied ? "✅ Copied!" : isReminded ? "🔔 Reminded" : "📩 Send Remind"}
-                            </button>
+                            <div className="inline-flex items-center gap-1.5">
+                              {/* Existing Copy Reminder Button (Preserved 100%) */}
+                              <button 
+                                onClick={() => handleCopyReminder(t.teacher_name, t.teacher_id, days)}
+                                className={`px-3 py-1.5 border text-[11px] font-bold rounded-xl transition-all inline-flex items-center gap-1.5 cursor-pointer shadow-sm ${
+                                  isCopied
+                                    ? "bg-emerald-600 border-emerald-400 text-white font-black"
+                                    : isReminded
+                                    ? "bg-emerald-950/50 border-emerald-800/70 text-emerald-300"
+                                    : (days !== null && days <= 7)
+                                    ? "bg-amber-600 hover:bg-amber-500 text-slate-950 font-black animate-pulse"
+                                    : "bg-slate-900 hover:bg-slate-800 text-emerald-400 border-slate-700"
+                                }`}
+                              >
+                                {isCopied ? "✅ Copied!" : isReminded ? "🔔 Reminded" : "📩 Send Remind"}
+                              </button>
+
+                              {/* Additional Brave WhatsApp Business Web Button (Only shown if WhatsApp Number exists) */}
+                              {hasWhatsappNum && (
+                                <button
+                                  onClick={() => handleOpenWhatsAppWebReminder(t, days)}
+                                  title={`Open WhatsApp Business Web (${t.whatsapp_number})`}
+                                  className="px-2.5 py-1.5 bg-emerald-950/90 hover:bg-emerald-800 border border-emerald-600/70 text-emerald-300 hover:text-white text-[11px] font-bold rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer shadow-sm"
+                                >
+                                  <span>💬</span>
+                                  <span>WA Web</span>
+                                </button>
+                              )}
+                            </div>
                           </td>
 
                           <td className="p-4 font-bold text-white max-w-xs truncate">{t.teacher_name}</td>

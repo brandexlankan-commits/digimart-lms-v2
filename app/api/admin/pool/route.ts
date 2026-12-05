@@ -237,6 +237,9 @@ export async function GET(request: Request) {
           slipStatus = "Pending";
         }
 
+        // 🎯 📱 WhatsApp Number Extraction (Column O - Index 14)
+        const whatsappNumber = cells[14] ? String(cells[14]?.v || cells[14]?.f || "").trim() : "";
+
         if (teacherId && String(teacherId).startsWith("teach_")) {
           let expiryDate = "";
           if (expCell) {
@@ -258,7 +261,8 @@ export async function GET(request: Request) {
             expiry_date: expiryDate,
             payment_status: paymentStatus,
             slip_url: slipUrl,
-            slip_status: slipStatus || "Pending" // 👈 Column N හි ඇති Status එක
+            slip_status: slipStatus || "Pending", // 👈 Column N හි ඇති Status එක
+            whatsapp_number: whatsappNumber // 👈 Column O හි ඇති WhatsApp අංකය
           });
         }
       });
