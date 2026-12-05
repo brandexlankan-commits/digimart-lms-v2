@@ -34,6 +34,7 @@ function getCellValue(row: any, colIndex: number): string {
   const cell = row?.c?.[colIndex];
   if (!cell || cell.v === null || cell.v === undefined) return "";
 
+  // 🎯 ALWAYS TRUST Date(1899,...) 24-HOUR VALUE FIRST (Never let cell.f strip AM/PM!)
   if (typeof cell.v === "string" && cell.v.startsWith("Date(")) {
     const match = cell.v.match(/Date\((\d+),(\d+),(\d+)(?:,(\d+),(\d+),(\d+))?\)/);
     if (match) {
@@ -41,16 +42,23 @@ function getCellValue(row: any, colIndex: number): string {
       const m = String(Number(match[2]) + 1).padStart(2, "0");
       const d = String(Number(match[3])).padStart(2, "0");
       if (y === "1899" && match[4] !== undefined) {
-        if (cell.f) return String(cell.f).trim();
         return formatTime12Hour(Number(match[4]), Number(match[5] || 0));
       }
       return `${y}-${m}-${d}`;
     }
   }
 
+  // Handle numeric Google Sheets time fraction (0.0 to 0.9999 = fraction of 24h day)
+  if (typeof cell.v === "number" && cell.v > 0 && cell.v < 1 && cell.f && String(cell.f).includes(":")) {
+    const totalMins = Math.round(cell.v * 24 * 60);
+    const h24 = Math.floor(totalMins / 60) % 24;
+    const min = totalMins % 60;
+    return formatTime12Hour(h24, min);
+  }
+
   if (cell.f && typeof cell.f === "string") {
     const fTrim = cell.f.trim();
-    if (/^\d{1,2}:\d{2}(:\d{2})?\s*(AM|PM)?$/i.test(fTrim)) {
+    if (/\d{1,2}:\d{2}\s*(AM|PM)/i.test(fTrim)) {
       return fTrim;
     }
   }
@@ -62,7 +70,13 @@ function normalizeTimeStr(raw: string): string {
   if (!raw) return "";
   const s = raw.trim();
 
-  // Already has AM/PM
+  // If ISO datetime string like "2026-12-05T19:30:00" or "2026-12-05 19:30:00"
+  const isoTimeMatch = s.match(/^\d{4}-\d{2}-\d{2}[T\s](\d{1,2}):(\d{2})/);
+  if (isoTimeMatch) {
+    return formatTime12Hour(parseInt(isoTimeMatch[1], 10), parseInt(isoTimeMatch[2], 10));
+  }
+
+  // Already has explicit AM/PM
   const ampmMatch = s.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)/i);
   if (ampmMatch) {
     const h = parseInt(ampmMatch[1], 10);
@@ -71,7 +85,7 @@ function normalizeTimeStr(raw: string): string {
     return `${String(h).padStart(2, "0")}:${min} ${period}`;
   }
 
-  // 24-hour format like "14:30" or "20:00:00"
+  // 24-hour format like "19:30" or "20:00:00"
   const h24Match = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
   if (h24Match) {
     const h = parseInt(h24Match[1], 10);
@@ -86,22 +100,19 @@ function normalizeTimeStr(raw: string): string {
 
 function normalizeDateStr(raw: string): string {
   if (!raw) return "";
-  const s = raw.trim().split(" ")[0];
+  const s = raw.trim().split(/[T\s]/)[0];
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
 
-  // Handle Google Date(...) if passed directly
   const gMatch = raw.match(/Date\((\d+),(\d+),(\d+)/);
   if (gMatch && gMatch[1] !== "1899") {
     return `${gMatch[1]}-${String(Number(gMatch[2]) + 1).padStart(2, "0")}-${String(gMatch[3]).padStart(2, "0")}`;
   }
 
-  // Handle YYYY/MM/DD or YYYY.MM.DD
   const ymdMatch = s.match(/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})$/);
   if (ymdMatch) {
     return `${ymdMatch[1]}-${ymdMatch[2].padStart(2, "0")}-${ymdMatch[3].padStart(2, "0")}`;
   }
 
-  // Handle DD/MM/YYYY or MM/DD/YYYY
   const dmyMatch = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})$/);
   if (dmyMatch) {
     const p1 = parseInt(dmyMatch[1], 10);
@@ -236,7 +247,7 @@ export async function GET(request: Request) {
     });
 
     // =========================================================================
-    // 2. PARSE MEETINGS DYNAMICALLY (FIXED 24H & AM/PM TIME PARSING)
+    // 2. PARSE MEETINGS DYNAMICALLY (EXACT TIME & DATE)
     // =========================================================================
     const meetMeta = buildHeaderMap(meetingTable.cols, meetingTable.rows);
     const mRowIdCol = meetMeta.findCol(["meeting id row", "row id", "id"], 0);
@@ -252,7 +263,8 @@ export async function GET(request: Request) {
     meetingTable.rows.forEach((row: any, idx: number) => {
       if (meetMeta.headerInFirstRow && idx === 0) return;
 
-      let mDate = normalizeDateStr(getCellValue(row, mDateCol));
+      const rawDateCell = getCellValue(row, mDateCol);
+      let mDate = normalizeDateStr(rawDateCell);
       let assignedAcc = getCellValue(row, mAccCol);
 
       const cells = row?.c || [];
@@ -278,9 +290,12 @@ export async function GET(request: Request) {
       if (mDate === targetDate && assignedAcc && accounts[assignedAcc]) {
         let mTime = normalizeTimeStr(getCellValue(row, mTimeCol));
         if (!mTime || !/\d{1,2}:\d{2}/.test(mTime)) {
+          mTime = normalizeTimeStr(rawDateCell);
+        }
+        if (!mTime || !/\d{1,2}:\d{2}/.test(mTime)) {
           for (let i = 0; i < cells.length; i++) {
             const v = getCellValue(row, i);
-            if (/\d{1,2}:\d{2}/.test(v)) {
+            if (/\d{1,2}:\d{2}\s*(AM|PM)/i.test(v)) {
               mTime = normalizeTimeStr(v);
               break;
             }
@@ -300,7 +315,7 @@ export async function GET(request: Request) {
     });
 
     // =========================================================================
-    // 3. PARSE TEACHERS DYNAMICALLY (FIXED: NEVER MIX PROFILE PIC WITH SLIP URL)
+    // 3. PARSE TEACHERS DYNAMICALLY (STRICT SLIP VS PROFILE PIC SEPARATION)
     // =========================================================================
     const teachMeta = buildHeaderMap(teacherTable.cols, teacherTable.rows);
     const tIdCol = teachMeta.findCol(["teacher id"], 0);
@@ -332,7 +347,6 @@ export async function GET(request: Request) {
 
       const cells = row?.c || [];
 
-      // Scan row cells ONLY for expiry_date if missing
       if (!/^\d{4}-\d{2}-\d{2}$/.test(expVal)) {
         for (let i = 9; i < cells.length; i++) {
           const norm = normalizeDateStr(getCellValue(row, i));
@@ -343,7 +357,6 @@ export async function GET(request: Request) {
         }
       }
 
-      // Scan ONLY columns >= 11 for slip_url AND explicitly exclude profilePicVal!
       if (!slipUrlVal || !slipUrlVal.startsWith("http") || slipUrlVal === profilePicVal) {
         slipUrlVal = "";
         for (let i = 11; i < cells.length; i++) {
@@ -356,7 +369,6 @@ export async function GET(request: Request) {
         }
       }
 
-      // Scan ONLY columns >= 11 for Sri Lankan phone number if whatsapp shifted
       if (!waVal || waVal.replace(/\D/g, "").length < 9) {
         for (let i = 11; i < cells.length; i++) {
           const rawCell = getCellValue(row, i);
