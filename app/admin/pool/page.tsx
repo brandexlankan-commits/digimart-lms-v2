@@ -142,6 +142,7 @@ export default function AdminPoolPage() {
 
   // 🎯 Registration Tab States
   const [regName, setRegName] = useState("");
+  const [regWhatsapp, setRegWhatsapp] = useState("");
   const [regPackageDays, setRegPackageDays] = useState<15 | 30>(30);
   const [regFile, setRegFile] = useState<File | null>(null);
   const [regPreview, setRegPreview] = useState("");
@@ -943,7 +944,7 @@ ${pricingSection}
     return true;
   });
 
-  // 🎯 TEACHER REGISTRATION LOGIC (With 15 Days / 30 Days Package Expiry Calculation)
+  // 🎯 TEACHER REGISTRATION LOGIC (With WhatsApp Number + 15/30 Days Package Expiry)
   const handleGenerateCredentials = () => {
     if (!regName.trim()) {
       alert("⚠️ කරුණාකර ගුරුවරයාගේ නම ඇතුළත් කරන්න.");
@@ -977,7 +978,12 @@ ${pricingSection}
     setRegUsername(newUsername);
     setRegPassword(newPassword);
 
-    const msg = `🎉 ඔබගේ Digimart LMS Control Panel ගිණුම සාර්ථකව සක්‍රීය කරන ලදී! 🚀✨\n\nගුරුතුමනි / ගුරුතුමියනි,\n\nඔබගේ Zoom Profile එක සහ LMS Control Panel එක සාර්ථකව Setup කර ඇත. දැන් ඔබට පහත Login Details භාවිත කර System එකට Log වී ඉතා පහසුවෙන් ඔබගේ Zoom Classes Schedule කරගත හැක.\n\n---\n\n🌐 Login Web Portal: https://lms.epanthiya.com/login\n\n👤 Username : ${newUsername}\n\n🔑 Password: ${newPassword}\n---\n\n🎥 Control Panel එක භාවිතා කරන ආකාරය (Demo Video):\nSystem එකට Log වී Class Schedule කරන ආකාරය සහ Features භාවිත කරන ආකාරය නරඹන්න:\n👉 https://youtu.be/4vaWvjBITII\n\n📌 පහසුවෙන් භාවිතා කරන ආකාරය:\n1️⃣ ඉහත Login Link එක ක්ලික් කර Portal එකට යන්න.\n2️⃣ ඔබගේ Username සහ Password යොදා Sign In වන්න.\n3️⃣ "Schedule Class" වෙත ගොස් තත්පර කිහිපයකින් ඔබගේ Class එක සාදාගන්න!\n\n💡 Special Note: පන්තිය නිමවී පැය 12ක් ඇතුළත එහි Video Recording Link එක ස්වයංක්‍රීයවම ඔබගේ Dashboard එකට ලැබෙන අතර, එතැනින් එක Click එකෙන් Copy කර ළමයින්ට Share කළ හැක.\n\nලොග් වීමේදී හෝ භාවිතා කිරීමේදී යම් ගැටලුවක් ආවොත් ඕනෑම වෙලාවක මේ Chat එකටම Message එකක් දාන්න! 💬🤝\n\n*අධ්‍යාපනික ක්ෂේත්‍රයේ විශ්වාසනීයම ස්වයංක්‍රීයකරණ සහකරු - Digimart Automation Solutions* 🌐`;
+    const msg = buildTeacherWelcomeMessage({
+      teacher_id: nextId,
+      teacher_name: regName.trim(),
+      username: newUsername,
+      password: newPassword,
+    });
     
     setRegMessage(msg);
   };
@@ -1019,14 +1025,18 @@ ${pricingSection}
       expDateObj.setDate(expDateObj.getDate() + regPackageDays);
       const calculatedExpiryDate = expDateObj.toISOString().split("T")[0];
 
+      // 🎯 Format WhatsApp number cleanly (e.g. 0771234567 -> 94771234567)
+      const formattedWaNumber = formatWhatsAppPhone(regWhatsapp);
+
       const sheetRes = await fetch(N8N_REGISTER_TEACHER_WEBHOOK_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           teacher_id: regGeneratedId,
-          teacher_name: regName,
+          teacher_name: regName.trim(),
           username: regUsername,
           password: regPassword,
+          whatsapp_number: formattedWaNumber || regWhatsapp.trim(),
           zoom_account_status: "Active",
           payment_status: "Paid",
           expiry_date: calculatedExpiryDate,
@@ -1038,6 +1048,7 @@ ${pricingSection}
       if (sheetRes.ok) {
         alert(`✅ ගුරුවරයා සාර්ථකව ලියාපදිංචි කරන ලදී! (Expiry Date: ${calculatedExpiryDate} - ${regPackageDays} Days)`);
         setRegName("");
+        setRegWhatsapp("");
         setRegFile(null);
         setRegPreview("");
         setRegGeneratedId("");
@@ -1069,6 +1080,7 @@ ${pricingSection}
   const previewExpDateObj = new Date();
   previewExpDateObj.setDate(previewExpDateObj.getDate() + regPackageDays);
   const previewExpDateStr = previewExpDateObj.toISOString().split("T")[0];
+  const formattedRegWa = formatWhatsAppPhone(regWhatsapp);
 
   return (
     <div className="min-h-screen bg-[#070b19] text-white p-4 sm:p-6 font-sans selection:bg-blue-600/30">
@@ -1184,7 +1196,7 @@ ${pricingSection}
             )}
           </button>
 
-          {/* 🎯 NEW SEPARATE TAB: TEACHERS DIRECTORY & CREDENTIALS */}
+          {/* 🎯 TEACHERS DIRECTORY & CREDENTIALS TAB */}
           <button
             onClick={() => setActiveTab("teachers_directory")}
             className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 relative cursor-pointer ${
@@ -1225,7 +1237,7 @@ ${pricingSection}
         </div>
 
         {/* ========================================================================= */}
-        {/* =============== NEW TAB: TEACHERS DIRECTORY & CREDENTIALS =============== */}
+        {/* =============== TAB: TEACHERS DIRECTORY & CREDENTIALS =================== */}
         {/* ========================================================================= */}
         {!loading && activeTab === "teachers_directory" && (
           <div className="space-y-5 animate-fadeIn">
@@ -1405,7 +1417,7 @@ ${pricingSection}
           </div>
         )}
 
-        {/* 🎯 TAB 6: REGISTRATION TAB CONTENT */}
+        {/* 🎯 TAB 6: REGISTRATION TAB CONTENT (WITH WHATSAPP NUMBER INPUT) */}
         {activeTab === "register" && (
           <div className="space-y-6 animate-fadeIn max-w-5xl mx-auto">
             <div className="bg-[#0b132b] border border-slate-800 p-5 rounded-3xl space-y-4 shadow-xl">
@@ -1413,7 +1425,7 @@ ${pricingSection}
                 <span className="text-2xl">📝</span>
                 <div>
                   <h2 className="text-lg font-black text-emerald-400">Register New Teacher</h2>
-                  <p className="text-[11px] text-gray-400">අලුත් ගුරුවරයෙකු ලියාපදිංචි කර, Package කාලය තෝරා Username හා Password ස්වයංක්‍රීයව සකසන්න.</p>
+                  <p className="text-[11px] text-gray-400">අලුත් ගුරුවරයෙකු ලියාපදිංචි කර, WhatsApp අංකය, Package කාලය තෝරා Username හා Password ස්වයංක්‍රීයව සකසන්න.</p>
                 </div>
               </div>
 
@@ -1430,6 +1442,28 @@ ${pricingSection}
                       placeholder="Enter full name"
                       className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-blue-500"
                     />
+                  </div>
+
+                  {/* 🎯 WHATSAPP NUMBER INPUT */}
+                  <div>
+                    <label className="block text-xs font-medium text-gray-400 mb-1.5">
+                      WhatsApp Number <span className="text-emerald-400">(Reminders &amp; Login Info සඳහා)</span>
+                    </label>
+                    <div className="relative">
+                      <span className="absolute inset-y-0 left-3 flex items-center text-emerald-400 text-xs">📱</span>
+                      <input
+                        type="tel"
+                        value={regWhatsapp}
+                        onChange={(e) => setRegWhatsapp(e.target.value)}
+                        placeholder="e.g. 0771234567 or 94771234567"
+                        className="w-full pl-9 pr-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-emerald-300 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    {formattedRegWa && (
+                      <p className="text-[10px] text-emerald-400/90 font-mono mt-1">
+                        ✓ Saved Format: <strong>+{formattedRegWa}</strong>
+                      </p>
+                    )}
                   </div>
 
                   {/* 🎯 PACKAGE DURATION SELECTOR (15 DAYS / 30 DAYS) */}
@@ -1526,6 +1560,10 @@ ${pricingSection}
                         <span className="text-emerald-400 font-bold">{regPassword}</span>
                       </div>
                       <div className="flex justify-between items-center text-xs font-mono">
+                        <span className="text-gray-500">WhatsApp:</span>
+                        <span className="text-emerald-300 font-bold">{formattedRegWa ? `+${formattedRegWa}` : "Not Entered"}</span>
+                      </div>
+                      <div className="flex justify-between items-center text-xs font-mono">
                         <span className="text-gray-500">Expire Date ({regPackageDays}D):</span>
                         <span className="text-purple-400 font-bold">{previewExpDateStr}</span>
                       </div>
@@ -1553,15 +1591,29 @@ ${pricingSection}
                     className="w-full flex-grow p-3 bg-slate-900 border border-slate-800 rounded-lg text-xs font-mono text-gray-300 focus:outline-none resize-none h-48"
                   />
                   {regMessage && (
-                    <button
-                      onClick={() => {
-                        navigator.clipboard.writeText(regMessage);
-                        alert("✅ Message copied to clipboard!");
-                      }}
-                      className="mt-3 w-full py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl transition-colors cursor-pointer"
-                    >
-                      📋 Copy Message
-                    </button>
+                    <div className="mt-3 flex flex-col sm:flex-row gap-2">
+                      <button
+                        onClick={() => {
+                          navigator.clipboard.writeText(regMessage);
+                          alert("✅ Message copied to clipboard!");
+                        }}
+                        className="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl transition-colors cursor-pointer"
+                      >
+                        📋 Copy Message
+                      </button>
+
+                      {formattedRegWa && (
+                        <button
+                          onClick={() => {
+                            const waWebUrl = `https://web.whatsapp.com/send?phone=${formattedRegWa}&text=${encodeURIComponent(regMessage)}`;
+                            window.open(waWebUrl, "_blank", "noopener,noreferrer");
+                          }}
+                          className="flex-1 py-2.5 bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-xs rounded-xl transition-colors cursor-pointer shadow-md"
+                        >
+                          💬 Send via WhatsApp Web
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
 
