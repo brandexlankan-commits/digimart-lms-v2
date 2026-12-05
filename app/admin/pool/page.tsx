@@ -135,6 +135,7 @@ export default function AdminPoolPage() {
 
   // 🎯 Registration Tab States
   const [regName, setRegName] = useState("");
+  const [regPackageDays, setRegPackageDays] = useState<15 | 30>(30);
   const [regFile, setRegFile] = useState<File | null>(null);
   const [regPreview, setRegPreview] = useState("");
   const [regGeneratedId, setRegGeneratedId] = useState("");
@@ -171,11 +172,10 @@ export default function AdminPoolPage() {
         const data = await res.json();
         setPoolData(data?.accounts || {});
         
-        // 🚨 IMPORTANT: Store all teachers for accurate max ID calculation
         if (Array.isArray(data?.teachers)) {
           setTeachersList(data.teachers);
         } else if (data?.teachersList && Array.isArray(data.teachersList)) {
-            setTeachersList(data.teachersList);
+          setTeachersList(data.teachersList);
         }
       } else {
         setFetchError(`දත්ත ලබාගැනීමට නොහැකි විය (Server Status: ${res.status}).`);
@@ -344,7 +344,7 @@ export default function AdminPoolPage() {
         const data = await res.json();
         setPoolData(data?.accounts || {});
         if (Array.isArray(data?.teachers) && data.teachers.length > 0) {
-            setTeachersList(data.teachers);
+          setTeachersList(data.teachers);
         }
       }
     } catch (error) {
@@ -360,43 +360,6 @@ export default function AdminPoolPage() {
       if (!confirm(confirmMsg)) return;
     }
     await handleForceEndMeeting(meeting);
-  };
-
-  const handleMarkAsCompleted = async (item: any) => {
-    const isConfirmed = confirm(
-      "⚠️ මෙම පන්තිය සම්පූර්ණයෙන්ම අවසන් කර Slot එක නිදහස් කිරීමට අවශ්‍යද?\n\n• පන්තියේ Recording එක සාමාන්‍ය පරිදි ලැබෙනු ඇත.\n• ඔබට මෙම වෙලාව තුළ අලුත් පන්තියක් Schedule කළ හැකි වනු ඇත."
-    );
-    if (!isConfirmed) return;
-
-    try {
-      const response = await fetch("https://n8n.epanthiya.com/webhook/mark-zoom-class-completed", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          meeting_id_row: item.meeting_id_row,
-          zoom_meeting_id: item.zoom_id,
-          teacher_id: item.teacher_id,
-          status: "ENDED"
-        })
-      });
-
-      if (response.ok) {
-        alert("✅ Slot එක සාර්ථකව නිදහස් කරන ලදී. ඔබට දැන් අලුත් පන්තියක් Schedule කළ හැක.");
-        fetchPoolData(selectedDate);
-      } else {
-        alert("❌ දෝෂයක් සිදුවිය. කරුණාකර නැවත උත්සාහ කරන්න.");
-      }
-    } catch (error) {
-      console.error(error);
-      alert("⚠️ සේවාදායකය සමඟ සම්බන්ධ වීමේ දෝෂයකි.");
-    }
-  };
-
-  // 🎯 Function to Start Class again
-  const handleStartClass = (item: any) => {
-    const cleanZoomId = item.zoom_id ? item.zoom_id.toString().replace(/\D/g, "") : item.meeting_id_row;
-    const startUrl = `https://n8n.epanthiya.com/webhook/start-zoom-class?meeting_id=${cleanZoomId}`;
-    window.open(startUrl, "_blank");
   };
 
   const isMeetingEnded = (m: SlotMeeting) => {
@@ -537,7 +500,6 @@ ${pricingSection}
     });
   };
 
-  // Existing Copy Reminder Function (Unchanged)
   const handleCopyReminder = (teacherName: string, teacherId: string, daysLeft: number | null) => {
     const reminderMsg = buildReminderMessage(teacherName, teacherId, daysLeft);
     navigator.clipboard.writeText(reminderMsg);
@@ -549,7 +511,6 @@ ${pricingSection}
     }, 2000);
   };
 
-  // 🎯 Additional Brave WhatsApp Business Web 1-Click Open Function
   const handleOpenWhatsAppWebReminder = (teacher: TeacherExpiry, daysLeft: number | null) => {
     const rawNum = String(teacher.whatsapp_number || "").replace(/\D/g, "");
     if (!rawNum) return;
@@ -588,7 +549,6 @@ ${pricingSection}
     }, 2000);
   };
 
-  // 🎯 Check All Zoom Accounts Pro/Basic License Status via n8n
   const handleCheckZoomProStatus = async () => {
     if (isCheckingZoomPro) return;
     setIsCheckingZoomPro(true);
@@ -604,7 +564,6 @@ ${pricingSection}
       const data = await res.json();
       setZoomProReport(data);
 
-      // Update local poolData status immediately for any deactivated accounts
       if (Array.isArray(data?.deactivated_accounts) && data.deactivated_accounts.length > 0) {
         const deactivatedIds = new Set(data.deactivated_accounts.map((a: any) => String(a.account_id).trim()));
         setPoolData((prev) => {
@@ -884,14 +843,13 @@ ${pricingSection}
     return true;
   });
 
-  // 🎯 REFINED: TEACHER REGISTRATION LOGIC
+  // 🎯 TEACHER REGISTRATION LOGIC (With 15 Days / 30 Days Package Expiry Calculation)
   const handleGenerateCredentials = () => {
     if (!regName.trim()) {
       alert("⚠️ කරුණාකර ගුරුවරයාගේ නම ඇතුළත් කරන්න.");
       return;
     }
 
-    // 1. Calculate Maximum ID robustly
     let maxId = 0;
     if (teachersList && teachersList.length > 0) {
       teachersList.forEach((t) => {
@@ -907,11 +865,9 @@ ${pricingSection}
       });
     }
     
-    // Fallback: If for some reason the array is empty, default to 496. Otherwise, use the maxId found.
-    const baseId = maxId > 0 ? maxId : 496; 
+    const baseId = maxId > 0 ? maxId : 575; 
     const nextId = `teach_${baseId + 1}`;
 
-    // 2. Generate Credentials
     const cleanName = regName.trim().split(" ")[0].toLowerCase().replace(/[^a-z]/g, "");
     const randomNum = Math.floor(Math.random() * 90) + 10;
     const newUsername = `${cleanName}${randomNum}`;
@@ -921,7 +877,6 @@ ${pricingSection}
     setRegUsername(newUsername);
     setRegPassword(newPassword);
 
-    // 3. Exact Format Message for WhatsApp
     const msg = `🎉 ඔබගේ Digimart LMS Control Panel ගිණුම සාර්ථකව සක්‍රීය කරන ලදී! 🚀✨\n\nගුරුතුමනි / ගුරුතුමියනි,\n\nඔබගේ Zoom Profile එක සහ LMS Control Panel එක සාර්ථකව Setup කර ඇත. දැන් ඔබට පහත Login Details භාවිත කර System එකට Log වී ඉතා පහසුවෙන් ඔබගේ Zoom Classes Schedule කරගත හැක.\n\n---\n\n🌐 Login Web Portal: https://lms.epanthiya.com/login\n\n👤 Username : ${newUsername}\n\n🔑 Password: ${newPassword}\n---\n\n🎥 Control Panel එක භාවිතා කරන ආකාරය (Demo Video):\nSystem එකට Log වී Class Schedule කරන ආකාරය සහ Features භාවිත කරන ආකාරය නරඹන්න:\n👉 https://youtu.be/4vaWvjBITII\n\n📌 පහසුවෙන් භාවිතා කරන ආකාරය:\n1️⃣ ඉහත Login Link එක ක්ලික් කර Portal එකට යන්න.\n2️⃣ ඔබගේ Username සහ Password යොදා Sign In වන්න.\n3️⃣ "Schedule Class" වෙත ගොස් තත්පර කිහිපයකින් ඔබගේ Class එක සාදාගන්න!\n\n💡 Special Note: පන්තිය නිමවී පැය 12ක් ඇතුළත එහි Video Recording Link එක ස්වයංක්‍රීයවම ඔබගේ Dashboard එකට ලැබෙන අතර, එතැනින් එක Click එකෙන් Copy කර ළමයින්ට Share කළ හැක.\n\nලොග් වීමේදී හෝ භාවිතා කිරීමේදී යම් ගැටලුවක් ආවොත් ඕනෑම වෙලාවක මේ Chat එකටම Message එකක් දාන්න! 💬🤝\n\n*අධ්‍යාපනික ක්ෂේත්‍රයේ විශ්වාසනීයම ස්වයංක්‍රීයකරණ සහකරු - Digimart Automation Solutions* 🌐`;
     
     setRegMessage(msg);
@@ -931,8 +886,8 @@ ${pricingSection}
     if (!regGeneratedId || !regUsername || !regPassword) return alert("⚠️ කරුණාකර පළමුව Credentials Generate කරන්න.");
     
     if (!regFile) {
-        const proceedWithoutPic = confirm("⚠️ ඔබ Profile Picture එකක් තෝරා නොමැත. පින්තූරයක් නොමැතිව ඉදිරියට යාමට අවශ්‍යද?");
-        if (!proceedWithoutPic) return;
+      const proceedWithoutPic = confirm("⚠️ ඔබ Profile Picture එකක් තෝරා නොමැත. පින්තූරයක් නොමැතිව ඉදිරියට යාමට අවශ්‍යද?");
+      if (!proceedWithoutPic) return;
     }
 
     setIsRegistering(true);
@@ -940,29 +895,30 @@ ${pricingSection}
     try {
       let profileUrl = "";
 
-      // 1. Image Upload via API (Only if a file is selected)
       if (regFile) {
-          const formData = new FormData();
-          formData.append("file", regFile);
-          formData.append("teacher_id", regGeneratedId);
+        const formData = new FormData();
+        formData.append("file", regFile);
+        formData.append("teacher_id", regGeneratedId);
 
-          const uploadRes = await fetch("/api/admin/upload-r2", {
-            method: "POST",
-            body: formData
-          });
+        const uploadRes = await fetch("/api/admin/upload-r2", {
+          method: "POST",
+          body: formData
+        });
 
-          // API එකෙන් එන නියම Error Message එක අල්ලා ගැනීම
-          const uploadData = await uploadRes.json().catch(() => ({}));
+        const uploadData = await uploadRes.json().catch(() => ({}));
 
-          if (!uploadRes.ok) {
-            // තිරයේ Error එක පැහැදිලිව පෙන්වීම
-            throw new Error(`R2 දෝෂයකි: ${uploadData.details || uploadData.error || uploadRes.statusText || "Vercel Environment Variables වල ගැටලුවක් විය හැක"}`);
-          }
-          
-          profileUrl = uploadData.url;
+        if (!uploadRes.ok) {
+          throw new Error(`R2 දෝෂයකි: ${uploadData.details || uploadData.error || uploadRes.statusText || "Vercel Environment Variables වල ගැටලුවක් විය හැක"}`);
+        }
+        
+        profileUrl = uploadData.url;
       }
 
-      // 2. Add to Google Sheet via n8n Webhook
+      // 🎯 Calculate Expiry Date from today + selected package days (15 or 30)
+      const expDateObj = new Date();
+      expDateObj.setDate(expDateObj.getDate() + regPackageDays);
+      const calculatedExpiryDate = expDateObj.toISOString().split("T")[0];
+
       const sheetRes = await fetch(N8N_REGISTER_TEACHER_WEBHOOK_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -973,14 +929,14 @@ ${pricingSection}
           password: regPassword,
           zoom_account_status: "Active",
           payment_status: "Paid",
-          profile_picture_url: profileUrl, // පින්තූරයක් නැත්නම් හිස්ව යයි
+          expiry_date: calculatedExpiryDate,
+          profile_picture_url: profileUrl,
           max_concurrent_hosts: 1
         })
       });
 
       if (sheetRes.ok) {
-        alert("✅ ගුරුවරයා සාර්ථකව ලියාපදිංචි කරන ලදී!");
-        // Reset the form
+        alert(`✅ ගුරුවරයා සාර්ථකව ලියාපදිංචි කරන ලදී! (Expiry Date: ${calculatedExpiryDate} - ${regPackageDays} Days)`);
         setRegName("");
         setRegFile(null);
         setRegPreview("");
@@ -988,7 +944,6 @@ ${pricingSection}
         setRegUsername("");
         setRegPassword("");
         setRegMessage("");
-        // Refresh the dashboard data
         fetchPoolData(selectedDate); 
       } else {
         throw new Error("n8n Webhook එක Google Sheet එකට දත්ත යැවීමට අසමත් විය.");
@@ -1009,6 +964,11 @@ ${pricingSection}
       </div>
     );
   }
+
+  // Preview Expiry Date for New Registration UI
+  const previewExpDateObj = new Date();
+  previewExpDateObj.setDate(previewExpDateObj.getDate() + regPackageDays);
+  const previewExpDateStr = previewExpDateObj.toISOString().split("T")[0];
 
   return (
     <div className="min-h-screen bg-[#070b19] text-white p-4 sm:p-6 font-sans selection:bg-blue-600/30">
@@ -1063,7 +1023,7 @@ ${pricingSection}
           </div>
         )}
 
-        {/* 5-TAB NAVIGATION */}
+        {/* 6-TAB NAVIGATION */}
         <div className="flex items-center gap-2 border-b border-slate-900 pb-3 flex-wrap">
           <button
             onClick={() => setActiveTab("pool")}
@@ -1160,7 +1120,7 @@ ${pricingSection}
                 <span className="text-2xl">📝</span>
                 <div>
                   <h2 className="text-lg font-black text-emerald-400">Register New Teacher</h2>
-                  <p className="text-[11px] text-gray-400">අලුත් ගුරුවරයෙකු ලියාපදිංචි කර, Username හා Password ස්වයංක්‍රීයව සකසන්න.</p>
+                  <p className="text-[11px] text-gray-400">අලුත් ගුරුවරයෙකු ලියාපදිංචි කර, Package කාලය තෝරා Username හා Password ස්වයංක්‍රීයව සකසන්න.</p>
                 </div>
               </div>
 
@@ -1177,6 +1137,57 @@ ${pricingSection}
                       placeholder="Enter full name"
                       className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-blue-500"
                     />
+                  </div>
+
+                  {/* 🎯 PACKAGE DURATION SELECTOR (15 DAYS / 30 DAYS) */}
+                  <div>
+                    <label className="block text-xs font-medium text-gray-400 mb-1.5">
+                      Package Duration (Auto Expiry Date)
+                    </label>
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setRegPackageDays(15)}
+                        className={`p-3 rounded-xl border text-left transition cursor-pointer flex items-center justify-between ${
+                          regPackageDays === 15
+                            ? "bg-blue-950/80 border-blue-500 text-white shadow-md shadow-blue-600/20"
+                            : "bg-slate-950 border-slate-800 text-gray-400 hover:border-slate-700"
+                        }`}
+                      >
+                        <div>
+                          <span className="text-xs font-black block text-blue-400">📅 15 Days</span>
+                          <span className="text-[10px] text-gray-400">2 Weeks Package</span>
+                        </div>
+                        <span className={`w-4 h-4 rounded-full border flex items-center justify-center text-[10px] ${
+                          regPackageDays === 15 ? "border-blue-400 bg-blue-500 text-white" : "border-slate-600"
+                        }`}>
+                          {regPackageDays === 15 && "✓"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setRegPackageDays(30)}
+                        className={`p-3 rounded-xl border text-left transition cursor-pointer flex items-center justify-between ${
+                          regPackageDays === 30
+                            ? "bg-emerald-950/80 border-emerald-500 text-white shadow-md shadow-emerald-600/20"
+                            : "bg-slate-950 border-slate-800 text-gray-400 hover:border-slate-700"
+                        }`}
+                      >
+                        <div>
+                          <span className="text-xs font-black block text-emerald-400">📅 30 Days</span>
+                          <span className="text-[10px] text-gray-400">1 Month Package</span>
+                        </div>
+                        <span className={`w-4 h-4 rounded-full border flex items-center justify-center text-[10px] ${
+                          regPackageDays === 30 ? "border-emerald-400 bg-emerald-500 text-white" : "border-slate-600"
+                        }`}>
+                          {regPackageDays === 30 && "✓"}
+                        </span>
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-amber-400/90 font-mono mt-1.5">
+                      🗓️ Set Expire Date: <strong>{previewExpDateStr}</strong> (+{regPackageDays} Days from today)
+                    </p>
                   </div>
 
                   <div>
@@ -1221,13 +1232,17 @@ ${pricingSection}
                         <span className="text-gray-500">Password:</span>
                         <span className="text-emerald-400 font-bold">{regPassword}</span>
                       </div>
+                      <div className="flex justify-between items-center text-xs font-mono">
+                        <span className="text-gray-500">Expire Date ({regPackageDays}D):</span>
+                        <span className="text-purple-400 font-bold">{previewExpDateStr}</span>
+                      </div>
                       
                       <button
                         onClick={handleRegisterTeacher}
                         disabled={isRegistering}
                         className="w-full py-3 mt-3 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-gray-500 text-white font-black text-xs rounded-xl shadow-lg transition-colors cursor-pointer"
                       >
-                        {isRegistering ? "⏳ Uploading & Registering..." : "🚀 Confirm & Save to Database"}
+                        {isRegistering ? "⏳ Uploading & Registering..." : `🚀 Confirm & Save (${regPackageDays} Days)`}
                       </button>
                     </div>
                   )}
@@ -1375,7 +1390,7 @@ ${pricingSection}
               </div>
             )}
 
-            {/* 🎯 RESTORED & ACCURATE: NEXT 6 HOURS LIVE AVAILABILITY PANEL */}
+            {/* 🎯 NEXT 6 HOURS LIVE AVAILABILITY PANEL */}
             <div className="bg-[#0b132b] border border-blue-900/60 rounded-3xl p-5 shadow-2xl space-y-4">
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-slate-800 pb-3">
                 <div className="flex items-center gap-2">
@@ -1391,7 +1406,6 @@ ${pricingSection}
                 </div>
               </div>
 
-              {/* Hourly Forecast Grid Cards */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                 {nextHoursAvailability.map((hourSlot, hIdx) => {
                   const isHighDemand = hourSlot.freeCount <= 10;
@@ -1439,7 +1453,7 @@ ${pricingSection}
               </div>
             </div>
 
-            {/* 🎯 ZOOM POOL ACCOUNTS GRID (ONLY ACTIVE ACCOUNTS DISPLAYED) */}
+            {/* 🎯 ZOOM POOL ACCOUNTS GRID */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {activeAccountKeys.map((accId) => {
                 const acc = poolData[accId];
@@ -1602,7 +1616,6 @@ ${pricingSection}
                 timelineGroups.map((group, gIdx) => (
                   <div key={gIdx} className="space-y-2.5">
                     
-                    {/* Time Slot Header Badge */}
                     <div className="flex items-center gap-2">
                       <span className="px-3.5 py-1.5 bg-gradient-to-r from-amber-950/80 to-amber-900/40 border border-amber-600/60 rounded-xl text-amber-300 font-mono font-black text-xs inline-flex items-center gap-1.5 shadow-md">
                         <span>🏁</span>
@@ -1610,7 +1623,6 @@ ${pricingSection}
                       </span>
                     </div>
 
-                    {/* Classes in this time slot */}
                     <div className="space-y-2">
                       {group.classes.map((cls, cIdx) => (
                         <div
@@ -2019,7 +2031,6 @@ ${pricingSection}
 
                           <td className="p-4 whitespace-nowrap">
                             <div className="inline-flex items-center gap-1.5">
-                              {/* Existing Copy Reminder Button (Preserved 100%) */}
                               <button 
                                 onClick={() => handleCopyReminder(t.teacher_name, t.teacher_id, days)}
                                 className={`px-3 py-1.5 border text-[11px] font-bold rounded-xl transition-all inline-flex items-center gap-1.5 cursor-pointer shadow-sm ${
@@ -2035,7 +2046,6 @@ ${pricingSection}
                                 {isCopied ? "✅ Copied!" : isReminded ? "🔔 Reminded" : "📩 Send Remind"}
                               </button>
 
-                              {/* Additional Brave WhatsApp Business Web Button (Only shown if WhatsApp Number exists) */}
                               {hasWhatsappNum && (
                                 <button
                                   onClick={() => handleOpenWhatsAppWebReminder(t, days)}
@@ -2131,7 +2141,6 @@ ${pricingSection}
                 </div>
               </div>
 
-              {/* LIVE AUDIT REPORT DISPLAY */}
               {zoomProReport && (
                 <div className="bg-slate-950/90 border border-slate-800 rounded-2xl p-4 space-y-4 animate-fadeIn">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
@@ -2157,7 +2166,6 @@ ${pricingSection}
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {/* ACTIVE PRO ACCOUNTS LIST */}
                     <div className="bg-emerald-950/20 border border-emerald-900/50 rounded-xl p-3 space-y-2">
                       <h4 className="text-xs font-black text-emerald-400 flex items-center gap-1.5">
                         <span>🟢</span> Active Pro Accounts ({zoomProReport.active_accounts?.length || 0})
@@ -2176,7 +2184,6 @@ ${pricingSection}
                       )}
                     </div>
 
-                    {/* BASIC / INACTIVE ACCOUNTS LIST */}
                     <div className="bg-rose-950/20 border border-rose-900/50 rounded-xl p-3 space-y-2">
                       <h4 className="text-xs font-black text-rose-400 flex items-center justify-between gap-1.5">
                         <span className="flex items-center gap-1.5">
@@ -2411,7 +2418,6 @@ ${pricingSection}
                               {acc.poolType}
                             </td>
 
-                            {/* URGENCY BADGE */}
                             <td className="p-4 whitespace-nowrap">
                               {acc.daysLeft !== null ? (
                                 isExpired ? (

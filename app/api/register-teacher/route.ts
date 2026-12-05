@@ -40,7 +40,6 @@ export async function POST(request: Request) {
     const accountMode = String(formData.get("mode") || "free").trim();
     const teacherName = String(formData.get("teacher_name") || "").trim();
     const whatsappNumber = String(formData.get("whatsapp_number") || "").trim();
-    const planDays = Number(formData.get("plan_days") || 30);
     const profileFile = formData.get("profile_file") as File | null;
     const slipFile = formData.get("slip_file") as File | null;
 
@@ -120,12 +119,8 @@ export async function POST(request: Request) {
       }
     }
 
-    // 4. Expiry Date
-    const expDateObj = new Date();
-    if (accountMode === "paid") {
-      expDateObj.setDate(expDateObj.getDate() + planDays);
-    }
-    const expiryDate = expDateObj.toISOString().split("T")[0];
+    // 4. Keep Expiry Date EMPTY on initial self-registration (Admin will set it when approving the slip)
+    const expiryDate = "";
 
     // 5. Format WhatsApp Number (947XXXXXXXX)
     const digitsOnly = whatsappNumber.replace(/\D/g, "");
