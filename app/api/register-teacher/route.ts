@@ -5,8 +5,8 @@ export const dynamic = "force-dynamic";
 
 const N8N_REGISTER_TEACHER_WEBHOOK_URL = "https://n8n.epanthiya.com/webhook/register-new-teacher";
 const SPREADSHEET_ID = "1iQeY5nyGO2pPU_Romyf3-px0pL9KYDEuJ_yyBu6VglM";
+const REAL_R2_PUBLIC_URL = "https://pub-374473c1ebb64aeb9744cc3c978c2cd1.r2.dev";
 
-// R2 Client Setup (Uses your existing Vercel R2 Environment Variables)
 const r2Client = new S3Client({
   region: "auto",
   endpoint: process.env.R2_ENDPOINT || `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
@@ -18,7 +18,10 @@ const r2Client = new S3Client({
 
 async function uploadToR2Direct(file: File, folder: string, fileNamePrefix: string): Promise<string> {
   const bucketName = process.env.R2_BUCKET_NAME || "";
-  const publicUrlBase = (process.env.R2_PUBLIC_URL || "https://pub-your-r2-domain.r2.dev").replace(/\/$/, "");
+  const envPublicUrl = process.env.R2_PUBLIC_URL || "";
+  const publicUrlBase = (
+    envPublicUrl && !envPublicUrl.includes("your-r2-domain") ? envPublicUrl : REAL_R2_PUBLIC_URL
+  ).replace(/\/$/, "");
 
   if (!bucketName || !process.env.R2_ACCESS_KEY_ID) {
     throw new Error("R2 Environment Variables සකසා නොමැත.");
@@ -27,7 +30,7 @@ async function uploadToR2Direct(file: File, folder: string, fileNamePrefix: stri
   const bytes = await file.arrayBuffer();
   const buffer = Buffer.from(bytes);
   const ext = file.name.split(".").pop() || "jpg";
-  const key = `${folder}/${fileNamePrefix}_${Date.now()}.${ext}`;
+  const key = folder ? `${folder}/${fileNamePrefix}_${Date.now()}.${ext}` : `${fileNamePrefix}_${Date.now()}.${ext}`;
 
   await r2Client.send(
     new PutObjectCommand({
@@ -44,7 +47,7 @@ async function uploadToR2Direct(file: File, folder: string, fileNamePrefix: stri
 export async function POST(request: Request) {
   try {
     const formData = await request.formData();
-    const accountMode = String(formData.get("mode") || "free").trim(); // "free" or "paid"
+    const accountMode = String(formData.get("mode") || "free").trim();
     const teacherName = String(formData.get("teacher_name") || "").trim();
     const whatsappNumber = String(formData.get("whatsapp_number") || "").trim();
     const planDays = Number(formData.get("plan_days") || 30);
@@ -65,8 +68,8 @@ export async function POST(request: Request) {
       );
     }
 
-    // 1. Fetch existing Teachers sheet to calculate next Teacher ID
-    let maxId = 496;
+    // 1. Calculate Next Teacher ID
+    let maxId = 575;
     try {
       const sheetRes = await fetch(
         `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:json&sheet=Teachers&nocache=${Date.now()}`,
@@ -99,14 +102,13 @@ export async function POST(request: Request) {
     const username = `${cleanFirst}${randomDigits}`;
     const password = Math.floor(100000 + Math.random() * 900000).toString();
 
-    // 2. Upload Profile Picture if provided
+    // 2. Upload Profile Picture
     let profileUrl = "";
     if (profileFile && profileFile.size > 0) {
       try {
-        profileUrl = await uploadToR2Direct(profileFile, "profiles", nextId);
+        profileUrl = await uploadToR2Direct(profileFile, "", nextId);
       } catch (uploadErr: any) {
         console.error("Profile Upload Error:", uploadErr);
-        // Profile picture optional නිසා error එකක් ආවත් registration එක නවත්වන්නේ නෑ
       }
     }
 
@@ -124,13 +126,10 @@ export async function POST(request: Request) {
       }
     }
 
-    // 4. Calculate Expiry Date
+    // 4. Expiry Date
     const expDateObj = new Date();
     if (accountMode === "paid") {
       expDateObj.setDate(expDateObj.getDate() + planDays);
-    } else {
-      // Free Preview Account -> Today's date (or 1 day trial)
-      expDateObj.setDate(expDateObj.getDate());
     }
     const expiryDate = expDateObj.toISOString().split("T")[0];
 
@@ -143,12 +142,12 @@ export async function POST(request: Request) {
         ? "94" + digitsOnly
         : digitsOnly;
 
-    // 6. Send to n8n Webhook to save in Google Sheet
+    // 6. Send to n8n Webhook
     const n8nPayload = {
       teacher_id: nextId,
       teacher_name: teacherName,
-      username,
-      password,
+      username: username,
+      password: password,
       zoom_account_status: "Active",
       payment_status: accountMode === "paid" ? "Paid" : "Unpaid",
       expiry_date: expiryDate,
@@ -171,7 +170,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          error: `n8n Webhook දෝෂයකි (Status ${n8nRes.status}): ${errText || "Workflow Active දැයි පරීක්ෂා කරන්න."}`,
+          error: `n8n Webhook දෝෂයකි (Status ${n8nRes.status}): ${errText}`,
         },
         { status: 502 }
       );
