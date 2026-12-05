@@ -1,51 +1,41 @@
 import { NextResponse } from "next/server";
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 
 export const dynamic = "force-dynamic";
 
 const N8N_REGISTER_TEACHER_WEBHOOK_URL = "https://n8n.epanthiya.com/webhook/register-new-teacher";
 const SPREADSHEET_ID = "1iQeY5nyGO2pPU_Romyf3-px0pL9KYDEuJ_yyBu6VglM";
-const REAL_R2_PUBLIC_URL = "https://pub-374473c1ebb64aeb9744cc3c978c2cd1.r2.dev";
 
-const r2Client = new S3Client({
-  region: "auto",
-  endpoint: process.env.R2_ENDPOINT || `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-  credentials: {
-    accessKeyId: process.env.R2_ACCESS_KEY_ID || "",
-    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || "",
-  },
-});
+async function uploadViaExistingR2Route(
+  origin: string,
+  file: File,
+  teacherId: string,
+  type: "profile" | "slip"
+): Promise<string> {
+  const uploadForm = new FormData();
+  uploadForm.append("file", file);
+  uploadForm.append("teacher_id", type === "slip" ? `${teacherId}_slip` : teacherId);
+  uploadForm.append("folder", type === "slip" ? "slips" : "profiles");
+  uploadForm.append("type", type);
 
-async function uploadToR2Direct(file: File, folder: string, fileNamePrefix: string): Promise<string> {
-  const bucketName = process.env.R2_BUCKET_NAME || "";
-  const envPublicUrl = process.env.R2_PUBLIC_URL || "";
-  const publicUrlBase = (
-    envPublicUrl && !envPublicUrl.includes("your-r2-domain") ? envPublicUrl : REAL_R2_PUBLIC_URL
-  ).replace(/\/$/, "");
+  const res = await fetch(`${origin}/api/admin/upload-r2`, {
+    method: "POST",
+    body: uploadForm,
+  });
 
-  if (!bucketName || !process.env.R2_ACCESS_KEY_ID) {
-    throw new Error("R2 Environment Variables සකසා නොමැත.");
+  const data = await res.json().catch(() => ({}));
+
+  if (!res.ok || !data?.url) {
+    throw new Error(data?.details || data?.error || `R2 Upload Failed (${res.status})`);
   }
 
-  const bytes = await file.arrayBuffer();
-  const buffer = Buffer.from(bytes);
-  const ext = file.name.split(".").pop() || "jpg";
-  const key = folder ? `${folder}/${fileNamePrefix}_${Date.now()}.${ext}` : `${fileNamePrefix}_${Date.now()}.${ext}`;
-
-  await r2Client.send(
-    new PutObjectCommand({
-      Bucket: bucketName,
-      Key: key,
-      Body: buffer,
-      ContentType: file.type || "application/octet-stream",
-    })
-  );
-
-  return `${publicUrlBase}/${key}`;
+  return String(data.url).trim();
 }
 
 export async function POST(request: Request) {
   try {
+    const reqUrl = new URL(request.url);
+    const origin = reqUrl.origin;
+
     const formData = await request.formData();
     const accountMode = String(formData.get("mode") || "free").trim();
     const teacherName = String(formData.get("teacher_name") || "").trim();
@@ -68,7 +58,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // 1. Calculate Next Teacher ID
+    // 1. Calculate Next Teacher ID from Google Sheet
     let maxId = 575;
     try {
       const sheetRes = await fetch(
@@ -102,25 +92,29 @@ export async function POST(request: Request) {
     const username = `${cleanFirst}${randomDigits}`;
     const password = Math.floor(100000 + Math.random() * 900000).toString();
 
-    // 2. Upload Profile Picture
+    // 2. Upload Profile Picture via existing /api/admin/upload-r2
     let profileUrl = "";
     if (profileFile && profileFile.size > 0) {
       try {
-        profileUrl = await uploadToR2Direct(profileFile, "", nextId);
+        profileUrl = await uploadViaExistingR2Route(origin, profileFile, nextId, "profile");
       } catch (uploadErr: any) {
         console.error("Profile Upload Error:", uploadErr);
+        return NextResponse.json(
+          { success: false, error: `Profile Picture Upload දෝෂයකි: ${uploadErr.message}` },
+          { status: 500 }
+        );
       }
     }
 
-    // 3. Upload Bank Slip if Paid Mode
+    // 3. Upload Bank Slip via existing /api/admin/upload-r2 (if Paid Mode)
     let slipUrl = "";
     if (accountMode === "paid" && slipFile && slipFile.size > 0) {
       try {
-        slipUrl = await uploadToR2Direct(slipFile, "slips", `${nextId}_slip`);
+        slipUrl = await uploadViaExistingR2Route(origin, slipFile, nextId, "slip");
       } catch (slipErr: any) {
         console.error("Slip Upload Error:", slipErr);
         return NextResponse.json(
-          { success: false, error: `Slip Upload දෝෂයකි: ${slipErr.message || "R2 Upload Failed"}` },
+          { success: false, error: `Payment Slip Upload දෝෂයකි: ${slipErr.message}` },
           { status: 500 }
         );
       }
