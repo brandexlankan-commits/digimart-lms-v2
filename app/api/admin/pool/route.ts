@@ -34,7 +34,6 @@ function getCellValue(row: any, colIndex: number): string {
   const cell = row?.c?.[colIndex];
   if (!cell || cell.v === null || cell.v === undefined) return "";
 
-  // 🎯 ALWAYS TRUST Date(1899,...) 24-HOUR VALUE FIRST (Never let cell.f strip AM/PM!)
   if (typeof cell.v === "string" && cell.v.startsWith("Date(")) {
     const match = cell.v.match(/Date\((\d+),(\d+),(\d+)(?:,(\d+),(\d+),(\d+))?\)/);
     if (match) {
@@ -44,11 +43,13 @@ function getCellValue(row: any, colIndex: number): string {
       if (y === "1899" && match[4] !== undefined) {
         return formatTime12Hour(Number(match[4]), Number(match[5] || 0));
       }
+      if (match[4] !== undefined && (Number(match[4]) > 0 || Number(match[5]) > 0)) {
+        return `${y}-${m}-${d} ${formatTime12Hour(Number(match[4]), Number(match[5] || 0))}`;
+      }
       return `${y}-${m}-${d}`;
     }
   }
 
-  // Handle numeric Google Sheets time fraction (0.0 to 0.9999 = fraction of 24h day)
   if (typeof cell.v === "number" && cell.v > 0 && cell.v < 1 && cell.f && String(cell.f).includes(":")) {
     const totalMins = Math.round(cell.v * 24 * 60);
     const h24 = Math.floor(totalMins / 60) % 24;
@@ -70,14 +71,19 @@ function normalizeTimeStr(raw: string): string {
   if (!raw) return "";
   const s = raw.trim();
 
-  // If ISO datetime string like "2026-12-05T19:30:00" or "2026-12-05 19:30:00"
-  const isoTimeMatch = s.match(/^\d{4}-\d{2}-\d{2}[T\s](\d{1,2}):(\d{2})/);
+  // Extract time from "YYYY-MM-DD HH:MM AM/PM" or ISO string
+  const dateAndAmPm = s.match(/^\d{4}-\d{2}-\d{2}[T\s]+(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)/i);
+  if (dateAndAmPm) {
+    return `${String(parseInt(dateAndAmPm[1], 10)).padStart(2, "0")}:${dateAndAmPm[2]} ${dateAndAmPm[3].toUpperCase()}`;
+  }
+
+  const isoTimeMatch = s.match(/^\d{4}-\d{2}-\d{2}[T\s]+(\d{1,2}):(\d{2})/);
   if (isoTimeMatch) {
     return formatTime12Hour(parseInt(isoTimeMatch[1], 10), parseInt(isoTimeMatch[2], 10));
   }
 
-  // Already has explicit AM/PM
-  const ampmMatch = s.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)/i);
+  // Standard 12-hour format with AM/PM
+  const ampmMatch = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)$/i);
   if (ampmMatch) {
     const h = parseInt(ampmMatch[1], 10);
     const min = ampmMatch[2];
@@ -95,7 +101,7 @@ function normalizeTimeStr(raw: string): string {
     }
   }
 
-  return s;
+  return "";
 }
 
 function normalizeDateStr(raw: string): string {
@@ -198,12 +204,12 @@ export async function GET(request: Request) {
     ]);
 
     // =========================================================================
-    // 1. PARSE ZOOM_POOL DYNAMICALLY
+    // 1. PARSE ZOOM_POOL DYNAMICALLY (CLEAN CAPACITY BADGE, NO SECRET LEAK)
     // =========================================================================
     const poolMeta = buildHeaderMap(poolTable.cols, poolTable.rows);
     const pAccIdCol = poolMeta.findCol(["account id", "zoom id"], 0);
     const pEmailCol = poolMeta.findCol(["email", "zoom email", "mail"], 1);
-    const pPoolTypeCol = poolMeta.findCol(["pool type", "capacity", "plan", "type"], 3);
+    const pPoolTypeCol = poolMeta.findCol(["pool type", "capacity", "plan"], -1);
     const pStatusCol = poolMeta.findCol(["status", "account status"], 4);
     const pExpireCol = poolMeta.findCol(["expire date", "expiry date", "expire"], 5);
 
@@ -215,7 +221,7 @@ export async function GET(request: Request) {
       if (!accId || accId.toLowerCase().includes("account id")) return;
 
       let rawEmail = getCellValue(row, pEmailCol);
-      let rawPoolType = getCellValue(row, pPoolTypeCol);
+      let rawPoolType = pPoolTypeCol >= 0 ? getCellValue(row, pPoolTypeCol) : "";
       let rawStatus = getCellValue(row, pStatusCol);
       let rawExpire = normalizeDateStr(getCellValue(row, pExpireCol));
 
@@ -228,13 +234,16 @@ export async function GET(request: Request) {
         if (val.includes("@") && !rawEmail.includes("@")) {
           rawEmail = val;
         } else if (upper === "ACTIVE" || upper === "INACTIVE" || upper === "BUSY" || upper === "FREE") {
-          if (!rawStatus) rawStatus = val;
-        } else if (/^\d{3,4}p$/i.test(val) || upper === "WEBINAR") {
-          if (!rawPoolType) rawPoolType = val;
+          rawStatus = val;
+        } else if (/^\d{3,4}p$/i.test(val) || upper === "WEBINAR" || upper === "PRO") {
+          rawPoolType = val;
         } else if (/^\d{4}-\d{2}-\d{2}$/.test(normalizeDateStr(val))) {
-          if (!rawExpire) rawExpire = normalizeDateStr(val);
+          rawExpire = normalizeDateStr(val);
         }
       });
+
+      // Ignore long API keys/secrets if mistakenly placed in pool_type
+      if (rawPoolType.length > 15) rawPoolType = "100p";
 
       accounts[accId] = {
         account_id: accId,
@@ -247,7 +256,7 @@ export async function GET(request: Request) {
     });
 
     // =========================================================================
-    // 2. PARSE MEETINGS DYNAMICALLY (EXACT TIME & DATE)
+    // 2. PARSE MEETINGS DYNAMICALLY (NEVER CONFUSE DURATION WITH START TIME)
     // =========================================================================
     const meetMeta = buildHeaderMap(meetingTable.cols, meetingTable.rows);
     const mRowIdCol = meetMeta.findCol(["meeting id row", "row id", "id"], 0);
@@ -255,19 +264,18 @@ export async function GET(request: Request) {
     const mTopicCol = meetMeta.findCol(["topic", "class name", "title"], 2);
     const mZoomIdCol = meetMeta.findCol(["zoom id", "meeting id"], 3);
     const mDateCol = meetMeta.findCol(["date", "meeting date", "start date"], 4);
-    const mTimeCol = meetMeta.findCol(["time", "start time"], 5);
-    const mDurCol = meetMeta.findCol(["duration", "mins"], 6);
+    const mTimeCol = meetMeta.findCol(["time", "start time"], -1);
+    const mDurCol = meetMeta.findCol(["duration", "mins"], -1);
     const mAccCol = meetMeta.findCol(["assigned account", "account id", "zoom account"], 7);
     const mStatusCol = meetMeta.findCol(["status"], 9);
 
     meetingTable.rows.forEach((row: any, idx: number) => {
       if (meetMeta.headerInFirstRow && idx === 0) return;
 
-      const rawDateCell = getCellValue(row, mDateCol);
-      let mDate = normalizeDateStr(rawDateCell);
+      const cells = row?.c || [];
+      let mDate = normalizeDateStr(getCellValue(row, mDateCol));
       let assignedAcc = getCellValue(row, mAccCol);
 
-      const cells = row?.c || [];
       if (!assignedAcc || !accounts[assignedAcc]) {
         for (let i = 0; i < cells.length; i++) {
           const v = getCellValue(row, i);
@@ -288,15 +296,42 @@ export async function GET(request: Request) {
       }
 
       if (mDate === targetDate && assignedAcc && accounts[assignedAcc]) {
-        let mTime = normalizeTimeStr(getCellValue(row, mTimeCol));
-        if (!mTime || !/\d{1,2}:\d{2}/.test(mTime)) {
-          mTime = normalizeTimeStr(rawDateCell);
-        }
-        if (!mTime || !/\d{1,2}:\d{2}/.test(mTime)) {
+        // 🎯 Find true Start Time (must contain ":" like 07:30 PM or 19:30)
+        let mTime = mTimeCol >= 0 ? normalizeTimeStr(getCellValue(row, mTimeCol)) : "";
+        if (!mTime) {
           for (let i = 0; i < cells.length; i++) {
-            const v = getCellValue(row, i);
-            if (/\d{1,2}:\d{2}\s*(AM|PM)/i.test(v)) {
-              mTime = normalizeTimeStr(v);
+            const rawVal = getCellValue(row, i);
+            if (rawVal.includes(":")) {
+              const parsedT = normalizeTimeStr(rawVal);
+              if (parsedT) {
+                mTime = parsedT;
+                break;
+              }
+            }
+          }
+        }
+
+        // 🎯 Find true Duration (pure number between 15 and 960 mins)
+        let mDuration = mDurCol >= 0 ? getCellValue(row, mDurCol) : "";
+        if (!/^\d{2,3}$/.test(mDuration)) {
+          for (let i = 4; i < cells.length; i++) {
+            const rawVal = getCellValue(row, i);
+            const num = Number(rawVal);
+            if (/^\d{2,3}$/.test(rawVal) && num >= 15 && num <= 960) {
+              mDuration = rawVal;
+              break;
+            }
+          }
+        }
+
+        // 🎯 Find true Status
+        let mStatus = getCellValue(row, mStatusCol);
+        const validStatuses = ["SCHEDULED", "STARTED", "LIVE", "ENDED", "EARLY_ENDED", "ENDED_EARLY", "CANCELLED"];
+        if (!validStatuses.includes(mStatus.toUpperCase())) {
+          for (let i = 4; i < cells.length; i++) {
+            const rawVal = getCellValue(row, i).toUpperCase();
+            if (validStatuses.includes(rawVal) || rawVal.includes("EARLY")) {
+              mStatus = getCellValue(row, i);
               break;
             }
           }
@@ -307,9 +342,9 @@ export async function GET(request: Request) {
           teacher_id: getCellValue(row, mTeacherIdCol),
           topic: getCellValue(row, mTopicCol),
           zoom_id: getCellValue(row, mZoomIdCol),
-          time: mTime,
-          duration: getCellValue(row, mDurCol) || "60",
-          status: getCellValue(row, mStatusCol) || "SCHEDULED",
+          time: mTime || "N/A",
+          duration: mDuration || "60",
+          status: mStatus || "SCHEDULED",
         });
       }
     });
