@@ -8,6 +8,14 @@ const N8N_UPDATE_TEACHER_WEBHOOK_URL = "https://n8n.epanthiya.com/webhook/admin-
 const N8N_REGISTER_TEACHER_WEBHOOK_URL = "https://n8n.epanthiya.com/webhook/register-new-teacher";
 const N8N_CHECK_ZOOM_PRO_WEBHOOK_URL = "https://n8n.epanthiya.com/webhook/check-zoom-pro-status";
 
+function getSriLankaToday(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Colombo" });
+}
+
+function getSriLankaNow(): Date {
+  return new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Colombo" }));
+}
+
 interface SlotMeeting {
   teacher_id: string;
   topic: string;
@@ -96,7 +104,7 @@ interface ZoomProCheckReport {
 export default function AdminPoolPage() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"pool" | "ending_schedule" | "bank_slips" | "expirations" | "teachers_directory" | "zoom_accounts" | "register">("pool");
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [selectedDate, setSelectedDate] = useState(() => getSriLankaToday());
   const [poolData, setPoolData] = useState<PoolData>({});
   const [teachersList, setTeachersList] = useState<TeacherExpiry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -111,7 +119,7 @@ export default function AdminPoolPage() {
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
   const [copiedWelcomeId, setCopiedWelcomeId] = useState<string | null>(null);
   const [copiedPassId, setCopiedPassId] = useState<string | null>(null);
-  
+
   // Bank Slips Tab States
   const [slipSubTab, setSlipSubTab] = useState<"pending" | "approved" | "rejected" | "dismissed">("pending");
   const [slipSearchTerm, setSlipSearchTerm] = useState("");
@@ -153,7 +161,7 @@ export default function AdminPoolPage() {
   const [isRegistering, setIsRegistering] = useState(false);
 
   useEffect(() => {
-    const today = new Date().toISOString().split("T")[0];
+    const today = getSriLankaToday();
     setSelectedDate(today);
     fetchPoolData(today);
 
@@ -179,7 +187,7 @@ export default function AdminPoolPage() {
       if (res.ok) {
         const data = await res.json();
         setPoolData(data?.accounts || {});
-        
+
         if (Array.isArray(data?.teachers)) {
           setTeachersList(data.teachers);
         } else if (data?.teachersList && Array.isArray(data.teachersList)) {
@@ -205,9 +213,9 @@ export default function AdminPoolPage() {
   const isAccountActive = (accInfo?: PoolAccountInfo) => {
     if (!accInfo) return false;
     const rawStatus = String(
-      accInfo.status || 
-      accInfo.Status || 
-      accInfo.account_status || 
+      accInfo.status ||
+      accInfo.Status ||
+      accInfo.account_status ||
       ""
     ).trim().toUpperCase();
     return rawStatus === "ACTIVE";
@@ -246,7 +254,7 @@ export default function AdminPoolPage() {
   };
 
   const handleUpdateTeacher = async (
-    teacherId: string, 
+    teacherId: string,
     updates: { expiry_date?: string; payment_status?: string; slip_status?: string }
   ) => {
     setSavingTeacherId(teacherId);
@@ -279,7 +287,7 @@ export default function AdminPoolPage() {
   };
 
   const handleExtendDays = async (teacher: TeacherExpiry, daysToAdd: number) => {
-    let baseDate = new Date();
+    let baseDate = getSriLankaNow();
     if (teacher.expiry_date) {
       const currentExp = new Date(teacher.expiry_date);
       if (!isNaN(currentExp.getTime()) && currentExp.getTime() > baseDate.getTime()) {
@@ -287,7 +295,7 @@ export default function AdminPoolPage() {
       }
     }
     baseDate.setDate(baseDate.getDate() + daysToAdd);
-    const newExpDate = baseDate.toISOString().split("T")[0];
+    const newExpDate = baseDate.toLocaleDateString("en-CA", { timeZone: "Asia/Colombo" });
 
     await handleUpdateTeacher(teacher.teacher_id, {
       expiry_date: newExpDate,
@@ -437,7 +445,7 @@ export default function AdminPoolPage() {
 
     if (!expDate || isNaN(expDate.getTime())) return null;
 
-    const today = new Date();
+    const today = getSriLankaNow();
     today.setHours(0, 0, 0, 0);
     expDate.setHours(0, 0, 0, 0);
 
@@ -544,7 +552,7 @@ ${pricingSection}
     setRemindedTeacherIds((prev) => {
       if (!prev.includes(teacherId)) {
         const updated = [...prev, teacherId];
-        const today = new Date().toISOString().split("T")[0];
+        const today = getSriLankaToday();
         try {
           localStorage.setItem(`digimart_reminded_${today}`, JSON.stringify(updated));
         } catch (e) {
@@ -600,7 +608,7 @@ ${pricingSection}
 
   const handleCopyUsername = (username: string) => {
     navigator.clipboard.writeText(String(username));
-    setCopiedUsername(username); 
+    setCopiedUsername(username);
     setTimeout(() => {
       setCopiedUsername(null);
     }, 2000);
@@ -666,43 +674,59 @@ ${pricingSection}
     }
   };
 
-  const earlyEndedClasses = Object.entries(poolData || {}).flatMap(([accId, accInfo]) =>
-    (accInfo?.classes || [])
-      .filter((m) => {
-        const st = String(m.status || m.Status || "").trim().toUpperCase();
-        return st === "EARLY_ENDED" || st === "ENDED_EARLY" || st.includes("EARLY");
-      })
-      .map((m) => {
-        const startMins = parseTimeToMinutes(m.time);
-        const durationMins = Number(m.duration) || 60;
-        const endMins = startMins + durationMins;
-        const scheduledEndTimeStr = formatMinutesToTime(endMins);
+  // 🎯 FILTERED EARLY ENDED CLASSES (ONLY LAST 2 HOURS + UPCOMING TODAY)
+  const slNow = getSriLankaNow();
+  const currentSlMins = slNow.getHours() * 60 + slNow.getMinutes();
+  const isTodaySelected = selectedDate === getSriLankaToday();
+  const twoHoursAgoMins = currentSlMins - 120;
 
-        const now = new Date();
-        const currentMins = now.getHours() * 60 + now.getMinutes();
-        const isStillInWindow = currentMins < endMins;
-        const minsRemaining = isStillInWindow ? endMins - currentMins : 0;
+  const earlyEndedClasses = Object.entries(poolData || {})
+    .flatMap(([accId, accInfo]) =>
+      (accInfo?.classes || [])
+        .filter((m) => {
+          const st = String(m.status || m.Status || "").trim().toUpperCase();
+          if (!(st === "EARLY_ENDED" || st === "ENDED_EARLY" || st.includes("EARLY"))) {
+            return false;
+          }
+          const startMins = parseTimeToMinutes(m.time);
+          const durationMins = Number(m.duration) || 60;
+          const endMins = startMins + durationMins;
 
-        return {
-          accId,
-          poolType: accInfo?.pool_type || "Zoom",
-          startMins,
-          durationMins,
-          endMins,
-          scheduledEndTimeStr,
-          isStillInWindow,
-          minsRemaining,
-          ...m,
-        };
-      })
-  );
+          // අද දිනය නම්, මීට පැය 2කට වඩා කලින් Scheduled End වුණු (දැනටමත් Auto-Release වූ) ඒවා hide කරන්න
+          if (isTodaySelected && endMins < twoHoursAgoMins) {
+            return false;
+          }
+          return true;
+        })
+        .map((m) => {
+          const startMins = parseTimeToMinutes(m.time);
+          const durationMins = Number(m.duration) || 60;
+          const endMins = startMins + durationMins;
+          const scheduledEndTimeStr = formatMinutesToTime(endMins);
+
+          const isStillInWindow = currentSlMins < endMins;
+          const minsRemaining = isStillInWindow ? endMins - currentSlMins : 0;
+
+          return {
+            accId,
+            poolType: accInfo?.pool_type || "Zoom",
+            startMins,
+            durationMins,
+            endMins,
+            scheduledEndTimeStr,
+            isStillInWindow,
+            minsRemaining,
+            ...m,
+          };
+        })
+    )
+    .sort((a, b) => a.endMins - b.endMins);
 
   const activeAccountKeys = Object.keys(poolData || {}).filter((accId) => isAccountActive(poolData[accId]));
   const totalActivePool = activeAccountKeys.length;
 
   const getNextHoursAvailability = () => {
-    const now = new Date();
-    const currentHour = now.getHours();
+    const currentHour = slNow.getHours();
     const intervals = [];
 
     const ESTIMATED_CLASS_DURATION_MINS = 120;
@@ -779,9 +803,16 @@ ${pricingSection}
       })
   );
 
-  const uniqueEndMinutes = Array.from(new Set(allActiveScheduledClasses.map((c) => c.endM))).sort((a, b) => a - b);
+  // අද දවස නම්, දැනටමත් පැයකට වඩා කලින් ඉවර වුණු ඒවා මඟහැරලා ඉදිරියට end වෙන ඒවා පිළිවෙළට පෙන්වන්න
+  const relevantEndMinutes = Array.from(
+    new Set(
+      allActiveScheduledClasses
+        .filter((c) => !isTodaySelected || c.endM >= currentSlMins - 60)
+        .map((c) => c.endM)
+    )
+  ).sort((a, b) => a - b);
 
-  const timelineGroups = uniqueEndMinutes.map((endM) => {
+  const timelineGroups = relevantEndMinutes.map((endM) => {
     let classes = allActiveScheduledClasses.filter((c) => c.endM === endM);
 
     if (timelineStatusFilter === "STARTED") {
@@ -792,7 +823,7 @@ ${pricingSection}
 
     if (timelineSearch.trim()) {
       const q = timelineSearch.trim().toLowerCase();
-      classes = classes.filter((c) => 
+      classes = classes.filter((c) =>
         c.accId.toLowerCase().includes(q) ||
         String(c.teacher_id).toLowerCase().includes(q) ||
         String(c.topic).toLowerCase().includes(q)
@@ -894,7 +925,7 @@ ${pricingSection}
   const rejectedSlipsList = teachersWithSlips.filter(t => t.slipStatus === "REJECTED");
   const dismissedSlipsList = teachersWithSlips.filter(t => t.slipStatus === "DISMISSED");
 
-  const currentSlipsToDisplay = 
+  const currentSlipsToDisplay =
     slipSubTab === "pending" ? pendingSlips :
     slipSubTab === "approved" ? approvedSlipsList :
     slipSubTab === "rejected" ? rejectedSlipsList :
@@ -965,8 +996,8 @@ ${pricingSection}
         }
       });
     }
-    
-    const baseId = maxId > 0 ? maxId : 575; 
+
+    const baseId = maxId > 0 ? maxId : 575;
     const nextId = `teach_${baseId + 1}`;
 
     const cleanName = regName.trim().split(" ")[0].toLowerCase().replace(/[^a-z]/g, "");
@@ -984,13 +1015,13 @@ ${pricingSection}
       username: newUsername,
       password: newPassword,
     });
-    
+
     setRegMessage(msg);
   };
 
   const handleRegisterTeacher = async () => {
     if (!regGeneratedId || !regUsername || !regPassword) return alert("⚠️ කරුණාකර පළමුව Credentials Generate කරන්න.");
-    
+
     if (!regFile) {
       const proceedWithoutPic = confirm("⚠️ ඔබ Profile Picture එකක් තෝරා නොමැත. පින්තූරයක් නොමැතිව ඉදිරියට යාමට අවශ්‍යද?");
       if (!proceedWithoutPic) return;
@@ -1016,14 +1047,14 @@ ${pricingSection}
         if (!uploadRes.ok) {
           throw new Error(`R2 දෝෂයකි: ${uploadData.details || uploadData.error || uploadRes.statusText || "Vercel Environment Variables වල ගැටලුවක් විය හැක"}`);
         }
-        
+
         profileUrl = uploadData.url;
       }
 
       // 🎯 Calculate Expiry Date from today + selected package days (15 or 30)
-      const expDateObj = new Date();
+      const expDateObj = getSriLankaNow();
       expDateObj.setDate(expDateObj.getDate() + regPackageDays);
-      const calculatedExpiryDate = expDateObj.toISOString().split("T")[0];
+      const calculatedExpiryDate = expDateObj.toLocaleDateString("en-CA", { timeZone: "Asia/Colombo" });
 
       // 🎯 Format WhatsApp number cleanly (e.g. 0771234567 -> 94771234567)
       const formattedWaNumber = formatWhatsAppPhone(regWhatsapp);
@@ -1055,7 +1086,7 @@ ${pricingSection}
         setRegUsername("");
         setRegPassword("");
         setRegMessage("");
-        fetchPoolData(selectedDate); 
+        fetchPoolData(selectedDate);
       } else {
         throw new Error("n8n Webhook එක Google Sheet එකට දත්ත යැවීමට අසමත් විය.");
       }
@@ -1077,15 +1108,15 @@ ${pricingSection}
   }
 
   // Preview Expiry Date for New Registration UI
-  const previewExpDateObj = new Date();
+  const previewExpDateObj = getSriLankaNow();
   previewExpDateObj.setDate(previewExpDateObj.getDate() + regPackageDays);
-  const previewExpDateStr = previewExpDateObj.toISOString().split("T")[0];
+  const previewExpDateStr = previewExpDateObj.toLocaleDateString("en-CA", { timeZone: "Asia/Colombo" });
   const formattedRegWa = formatWhatsAppPhone(regWhatsapp);
 
   return (
     <div className="min-h-screen bg-[#070b19] text-white p-4 sm:p-6 font-sans selection:bg-blue-600/30">
       <div className="max-w-[1550px] mx-auto space-y-6">
-        
+
         {/* TOP HEADER */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-slate-900 pb-5 gap-4">
           <div>
@@ -1105,10 +1136,10 @@ ${pricingSection}
               <span>🔄</span> Refresh Data
             </button>
 
-            {activeTab === "pool" && (
+            {(activeTab === "pool" || activeTab === "ending_schedule") && (
               <div className="bg-slate-900 border border-slate-800 p-1.5 rounded-xl flex items-center gap-2">
                 <span className="text-xs text-gray-400 font-bold pl-2">📅 Date:</span>
-                <input 
+                <input
                   type="date"
                   value={selectedDate}
                   onChange={handleDateChange}
@@ -1126,7 +1157,7 @@ ${pricingSection}
               <span className="text-lg">⚠️</span>
               <p>{fetchError}</p>
             </div>
-            <button 
+            <button
               onClick={() => fetchPoolData(selectedDate)}
               className="px-3 py-1 bg-rose-800 hover:bg-rose-700 text-white rounded-lg font-bold cursor-pointer"
             >
@@ -1140,8 +1171,8 @@ ${pricingSection}
           <button
             onClick={() => setActiveTab("pool")}
             className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === "pool" 
-                ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20" 
+              activeTab === "pool"
+                ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20"
                 : "bg-slate-900/60 text-gray-400 hover:bg-slate-900 hover:text-white border border-slate-800"
             }`}
           >
@@ -1151,8 +1182,8 @@ ${pricingSection}
           <button
             onClick={() => setActiveTab("ending_schedule")}
             className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === "ending_schedule" 
-                ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20" 
+              activeTab === "ending_schedule"
+                ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20"
                 : "bg-slate-900/60 text-gray-400 hover:bg-slate-900 hover:text-white border border-slate-800"
             }`}
           >
@@ -1167,8 +1198,8 @@ ${pricingSection}
           <button
             onClick={() => setActiveTab("bank_slips")}
             className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 relative cursor-pointer ${
-              activeTab === "bank_slips" 
-                ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20" 
+              activeTab === "bank_slips"
+                ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20"
                 : "bg-slate-900/60 text-gray-400 hover:bg-slate-900 hover:text-white border border-slate-800"
             }`}
           >
@@ -1183,8 +1214,8 @@ ${pricingSection}
           <button
             onClick={() => setActiveTab("expirations")}
             className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 relative cursor-pointer ${
-              activeTab === "expirations" 
-                ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20" 
+              activeTab === "expirations"
+                ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20"
                 : "bg-slate-900/60 text-gray-400 hover:bg-slate-900 hover:text-white border border-slate-800"
             }`}
           >
@@ -1200,8 +1231,8 @@ ${pricingSection}
           <button
             onClick={() => setActiveTab("teachers_directory")}
             className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 relative cursor-pointer ${
-              activeTab === "teachers_directory" 
-                ? "bg-purple-600 text-white shadow-lg shadow-purple-600/20" 
+              activeTab === "teachers_directory"
+                ? "bg-purple-600 text-white shadow-lg shadow-purple-600/20"
                 : "bg-purple-950/40 text-purple-300 hover:bg-purple-900/60 border border-purple-900/50"
             }`}
           >
@@ -1211,8 +1242,8 @@ ${pricingSection}
           <button
             onClick={() => setActiveTab("zoom_accounts")}
             className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 relative cursor-pointer ${
-              activeTab === "zoom_accounts" 
-                ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20" 
+              activeTab === "zoom_accounts"
+                ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20"
                 : "bg-slate-900/60 text-gray-400 hover:bg-slate-900 hover:text-white border border-slate-800"
             }`}
           >
@@ -1227,8 +1258,8 @@ ${pricingSection}
           <button
             onClick={() => setActiveTab("register")}
             className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 relative cursor-pointer ${
-              activeTab === "register" 
-                ? "bg-emerald-600 text-white shadow-lg shadow-emerald-600/20" 
+              activeTab === "register"
+                ? "bg-emerald-600 text-white shadow-lg shadow-emerald-600/20"
                 : "bg-emerald-950/40 text-emerald-400 hover:bg-emerald-900/60 border border-emerald-900/50"
             }`}
           >
@@ -1430,7 +1461,7 @@ ${pricingSection}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
-                
+
                 {/* 1. Data Input Area */}
                 <div className="space-y-4">
                   <div>
@@ -1567,7 +1598,7 @@ ${pricingSection}
                         <span className="text-gray-500">Expire Date ({regPackageDays}D):</span>
                         <span className="text-purple-400 font-bold">{previewExpDateStr}</span>
                       </div>
-                      
+
                       <button
                         onClick={handleRegisterTeacher}
                         disabled={isRegistering}
@@ -1627,8 +1658,8 @@ ${pricingSection}
         {/* ========================================================================= */}
         {!loading && activeTab === "pool" && (
           <div className="space-y-6 animate-fadeIn">
-            
-            {/* ⚡ EARLY ENDED CLASSES TABLE */}
+
+            {/* ⚡ EARLY ENDED CLASSES TABLE (ONLY RECENT 2 HOURS + UPCOMING) */}
             {earlyEndedClasses.length > 0 && (
               <div className="bg-[#0b132b]/95 border-2 border-amber-500/50 rounded-3xl p-5 shadow-2xl space-y-3 relative overflow-hidden">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-amber-900/40 pb-3">
@@ -1639,7 +1670,7 @@ ${pricingSection}
                     </h2>
                   </div>
                   <p className="text-[11px] text-amber-300/80 font-medium">
-                    ⚠️ Interval / Break එකක සිටින පන්ති Free Slot නොකිරීමට Start Time හා Scheduled End Time පරීක්ෂා කරන්න.
+                    ⚠️ Interval / Break එකක සිටින පන්ති Free Slot නොකිරීමට Start Time හා Scheduled End Time පරීක්ෂා කරන්න (පැය 2කට වඩා පරණ ඒවා ස්වයංක්‍රීයව ඉවත් වේ).
                   </p>
                 </div>
 
@@ -1757,10 +1788,10 @@ ${pricingSection}
                   const isModerate = hourSlot.freeCount > 10 && hourSlot.freeCount <= 25;
 
                   return (
-                    <div 
+                    <div
                       key={hIdx}
                       className={`p-3.5 rounded-2xl border text-center transition-all ${
-                        hourSlot.isCurrent 
+                        hourSlot.isCurrent
                           ? "bg-blue-950/70 border-blue-500 ring-2 ring-blue-500/30 shadow-lg"
                           : "bg-slate-950/70 border-slate-800/90 hover:border-slate-700"
                       }`}
@@ -1784,10 +1815,10 @@ ${pricingSection}
                       </div>
 
                       <span className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-black uppercase inline-block border ${
-                        isHighDemand 
-                          ? "bg-rose-950 text-rose-300 border-rose-800" 
-                          : isModerate 
-                          ? "bg-amber-950 text-amber-300 border-amber-800" 
+                        isHighDemand
+                          ? "bg-rose-950 text-rose-300 border-rose-800"
+                          : isModerate
+                          ? "bg-amber-950 text-amber-300 border-amber-800"
                           : "bg-emerald-950 text-emerald-300 border-emerald-800"
                       }`}>
                         {isHighDemand ? "High Demand" : isModerate ? "Moderate" : "Available"}
@@ -1892,7 +1923,7 @@ ${pricingSection}
         {/* ========================================================================= */}
         {!loading && activeTab === "ending_schedule" && (
           <div className="space-y-6 animate-fadeIn">
-            
+
             {/* SEARCH AND FILTER BAR */}
             <div className="bg-[#0b132b] border border-slate-800 p-4 rounded-3xl space-y-3 shadow-xl">
               <div className="relative w-full">
@@ -1910,8 +1941,8 @@ ${pricingSection}
                 <button
                   onClick={() => setTimelineStatusFilter("ALL")}
                   className={`px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                    timelineStatusFilter === "ALL" 
-                      ? "bg-blue-600 text-white shadow-md shadow-blue-600/30" 
+                    timelineStatusFilter === "ALL"
+                      ? "bg-blue-600 text-white shadow-md shadow-blue-600/30"
                       : "bg-slate-900 text-gray-400 hover:text-white border border-slate-800"
                   }`}
                 >
@@ -1924,8 +1955,8 @@ ${pricingSection}
                 <button
                   onClick={() => setTimelineStatusFilter("SCHEDULED")}
                   className={`px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                    timelineStatusFilter === "SCHEDULED" 
-                      ? "bg-blue-600 text-white shadow-md shadow-blue-600/30" 
+                    timelineStatusFilter === "SCHEDULED"
+                      ? "bg-blue-600 text-white shadow-md shadow-blue-600/30"
                       : "bg-slate-900 text-gray-400 hover:text-white border border-slate-800"
                   }`}
                 >
@@ -1938,8 +1969,8 @@ ${pricingSection}
                 <button
                   onClick={() => setTimelineStatusFilter("STARTED")}
                   className={`px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                    timelineStatusFilter === "STARTED" 
-                      ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/30" 
+                    timelineStatusFilter === "STARTED"
+                      ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/30"
                       : "bg-slate-900 text-gray-400 hover:text-white border border-slate-800"
                   }`}
                 >
@@ -1960,7 +1991,7 @@ ${pricingSection}
               ) : (
                 timelineGroups.map((group, gIdx) => (
                   <div key={gIdx} className="space-y-2.5">
-                    
+
                     <div className="flex items-center gap-2">
                       <span className="px-3.5 py-1.5 bg-gradient-to-r from-amber-950/80 to-amber-900/40 border border-amber-600/60 rounded-xl text-amber-300 font-mono font-black text-xs inline-flex items-center gap-1.5 shadow-md">
                         <span>🏁</span>
@@ -1995,8 +2026,8 @@ ${pricingSection}
                                 🕒 {cls.time} ➔ {cls.endStr}
                               </span>
                               <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-block mt-0.5 border ${
-                                cls.isStarted 
-                                  ? "bg-emerald-950 text-emerald-400 border-emerald-800" 
+                                cls.isStarted
+                                  ? "bg-emerald-950 text-emerald-400 border-emerald-800"
                                   : "bg-slate-900 text-gray-400 border-slate-800"
                               }`}>
                                 {cls.status || "SCHEDULED"}
@@ -2085,7 +2116,7 @@ ${pricingSection}
               </div>
 
               <div className="w-full md:w-80">
-                <input 
+                <input
                   type="text"
                   placeholder="🔍 Search ID (e.g. 69 or teach_69)..."
                   value={slipSearchTerm}
@@ -2235,7 +2266,7 @@ ${pricingSection}
             <div className="bg-[#0b132b] border border-slate-800 p-4 rounded-2xl flex flex-col md:flex-row items-center justify-between gap-4 shadow-xl">
               <div className="relative w-full md:w-96">
                 <span className="absolute inset-y-0 left-3 flex items-center text-slate-400 text-sm">🔍</span>
-                <input 
+                <input
                   type="text"
                   placeholder="Type ID Number (e.g. 69, 169), Name or WhatsApp..."
                   value={searchTerm}
@@ -2356,8 +2387,8 @@ ${pricingSection}
                               <button
                                 onClick={() => handleCopyUsername(t.username as string)}
                                 className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg transition-all cursor-pointer border ${
-                                  isUsernameCopied 
-                                    ? "bg-emerald-950/60 border-emerald-700/80 text-emerald-300 shadow-sm" 
+                                  isUsernameCopied
+                                    ? "bg-emerald-950/60 border-emerald-700/80 text-emerald-300 shadow-sm"
                                     : "hover:bg-slate-900 border-transparent text-purple-300 hover:text-purple-200"
                                 }`}
                                 title="Click to copy username"
@@ -2378,7 +2409,7 @@ ${pricingSection}
 
                           <td className="p-4 whitespace-nowrap">
                             <div className="inline-flex items-center gap-1.5">
-                              <button 
+                              <button
                                 onClick={() => handleCopyReminder(t.teacher_name, t.teacher_id, days)}
                                 className={`px-3 py-1.5 border text-[11px] font-bold rounded-xl transition-all inline-flex items-center gap-1.5 cursor-pointer shadow-sm ${
                                   isCopied
@@ -2623,7 +2654,7 @@ ${pricingSection}
                 </div>
               )}
             </div>
-            
+
             {/* KPI STAT CARDS */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               <div className="bg-[#0b132b] border border-slate-800 p-4 rounded-2xl flex items-center justify-between">
@@ -2745,13 +2776,13 @@ ${pricingSection}
                         const isCopied = copiedZoomAccId === acc.accId;
 
                         return (
-                          <tr 
-                            key={idx} 
+                          <tr
+                            key={idx}
                             className={`transition-colors ${
-                              isExpired 
-                                ? "bg-rose-950/20 hover:bg-rose-950/40" 
-                                : isCritical 
-                                ? "bg-amber-950/15 hover:bg-amber-950/30" 
+                              isExpired
+                                ? "bg-rose-950/20 hover:bg-rose-950/40"
+                                : isCritical
+                                ? "bg-amber-950/15 hover:bg-amber-950/30"
                                 : "hover:bg-slate-900/40"
                             }`}
                           >
@@ -2759,8 +2790,8 @@ ${pricingSection}
                               <button
                                 onClick={() => handleCopyZoomAccountId(acc.accId)}
                                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs cursor-pointer transition ${
-                                  isExpired 
-                                    ? "bg-rose-950 border-rose-800 text-rose-300 hover:text-white" 
+                                  isExpired
+                                    ? "bg-rose-950 border-rose-800 text-rose-300 hover:text-white"
                                     : "bg-slate-950 border-slate-800 text-blue-400 hover:text-blue-300"
                                 }`}
                               >
@@ -2805,8 +2836,8 @@ ${pricingSection}
 
                             <td className="p-4 whitespace-nowrap">
                               <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-black ${
-                                acc.status === "ACTIVE" 
-                                  ? "bg-emerald-950 text-emerald-400 border border-emerald-800" 
+                                acc.status === "ACTIVE"
+                                  ? "bg-emerald-950 text-emerald-400 border border-emerald-800"
                                   : "bg-rose-950 text-rose-400 border border-rose-800"
                               }`}>
                                 {acc.status}
@@ -2921,7 +2952,7 @@ ${pricingSection}
                   >
                     +30D Approve
                   </button>
-                  
+
                   {slipModalTeacher?.slip_status !== "DISMISSED" && (
                     <button
                       onClick={() => handleDismissSlip(slipModalTeacher)}
