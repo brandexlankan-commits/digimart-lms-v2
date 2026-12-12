@@ -12,6 +12,7 @@ function getSriLankaToday(): string {
 async function fetchSheetTable(sheetName: string) {
   const url = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent(sheetName)}&nocache=${Date.now()}`;
   const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) return { cols: [], rows: [] };
   const text = await res.text();
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -50,6 +51,21 @@ function getCellValue(row: any, colIndex: number): string {
     }
   }
 
+  // Handle Google Sheets full serial datetime (e.g., 46368.8125)
+  if (typeof cell.v === "number" && cell.v >= 20000 && cell.v < 100000) {
+    const utcMs = Date.UTC(1899, 11, 30) + Math.round(cell.v * 86400000);
+    const dObj = new Date(utcMs);
+    const y = dObj.getUTCFullYear();
+    const m = String(dObj.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(dObj.getUTCDate()).padStart(2, "0");
+    const h24 = dObj.getUTCHours();
+    const min = dObj.getUTCMinutes();
+    if (cell.v % 1 !== 0 || (cell.f && String(cell.f).includes(":"))) {
+      return `${y}-${m}-${d} ${formatTime12Hour(h24, min)}`;
+    }
+    return `${y}-${m}-${d}`;
+  }
+
   if (typeof cell.v === "number" && cell.v > 0 && cell.v < 1 && cell.f && String(cell.f).includes(":")) {
     const totalMins = Math.round(cell.v * 24 * 60);
     const h24 = Math.floor(totalMins / 60) % 24;
@@ -71,12 +87,12 @@ function normalizeTimeStr(raw: string): string {
   if (!raw) return "";
   const s = raw.trim();
 
-  const dateAndAmPm = s.match(/^\d{4}-\d{2}-\d{2}[T\s]+(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)/i);
+  const dateAndAmPm = s.match(/^(?:\d{4}[\/\-\.]\d{1,2}[\/\-\.]\d{1,2}|\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{4})[T\s]+(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)/i);
   if (dateAndAmPm) {
     return `${String(parseInt(dateAndAmPm[1], 10)).padStart(2, "0")}:${dateAndAmPm[2]} ${dateAndAmPm[3].toUpperCase()}`;
   }
 
-  const isoTimeMatch = s.match(/^\d{4}-\d{2}-\d{2}[T\s]+(\d{1,2}):(\d{2})/);
+  const isoTimeMatch = s.match(/^(?:\d{4}[\/\-\.]\d{1,2}[\/\-\.]\d{1,2}|\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{4})[T\s]+(\d{1,2}):(\d{2})/);
   if (isoTimeMatch) {
     return formatTime12Hour(parseInt(isoTimeMatch[1], 10), parseInt(isoTimeMatch[2], 10));
   }
@@ -194,62 +210,71 @@ export async function GET(request: Request) {
       searchParams.get("date") || getSriLankaToday()
     );
 
-    const [poolTable, meetingTable, teacherTable] = await Promise.all([
+    const [poolTable, pool300Table, meetingTable, teacherTable] = await Promise.all([
       fetchSheetTable("Zoom_Pool"),
+      fetchSheetTable("Zoom_Pool_300").catch(() => ({ cols: [], rows: [] })),
       fetchSheetTable("Meetings"),
       fetchSheetTable("Teachers"),
     ]);
 
     // =========================================================================
-    // 1. PARSE ZOOM_POOL DYNAMICALLY
+    // 1. PARSE ZOOM_POOL & ZOOM_POOL_300 DYNAMICALLY
     // =========================================================================
-    const poolMeta = buildHeaderMap(poolTable.cols, poolTable.rows);
-    const pAccIdCol = poolMeta.findCol(["account id", "zoom id"], 0);
-    const pEmailCol = poolMeta.findCol(["email", "zoom email", "mail"], 1);
-    const pPoolTypeCol = poolMeta.findCol(["pool type", "capacity", "plan"], -1);
-    const pStatusCol = poolMeta.findCol(["status", "account status"], 4);
-    const pExpireCol = poolMeta.findCol(["expire date", "expiry date", "expire"], 5);
-
     const accounts: Record<string, any> = {};
+    const accountLookupByLower: Record<string, string> = {};
 
-    poolTable.rows.forEach((row: any, idx: number) => {
-      if (poolMeta.headerInFirstRow && idx === 0) return;
-      const accId = getCellValue(row, pAccIdCol);
-      if (!accId || accId.toLowerCase().includes("account id")) return;
+    const parsePoolTable = (table: { cols: any[]; rows: any[] }, defaultPoolType: string) => {
+      if (!table || !Array.isArray(table.rows) || table.rows.length === 0) return;
+      const poolMeta = buildHeaderMap(table.cols, table.rows);
+      const pAccIdCol = poolMeta.findCol(["account id", "zoom id"], 0);
+      const pEmailCol = poolMeta.findCol(["email", "zoom email", "mail"], 1);
+      const pPoolTypeCol = poolMeta.findCol(["pool type", "capacity", "plan"], -1);
+      const pStatusCol = poolMeta.findCol(["status", "account status"], 4);
+      const pExpireCol = poolMeta.findCol(["expire date", "expiry date", "expire"], 5);
 
-      let rawEmail = getCellValue(row, pEmailCol);
-      let rawPoolType = pPoolTypeCol >= 0 ? getCellValue(row, pPoolTypeCol) : "";
-      let rawStatus = getCellValue(row, pStatusCol);
-      let rawExpire = normalizeDateStr(getCellValue(row, pExpireCol));
+      table.rows.forEach((row: any, idx: number) => {
+        if (poolMeta.headerInFirstRow && idx === 0) return;
+        const accId = getCellValue(row, pAccIdCol).trim();
+        if (!accId || accId.toLowerCase().includes("account id")) return;
 
-      const cells = row?.c || [];
-      cells.forEach((_: any, cIdx: number) => {
-        if (cIdx === pAccIdCol) return;
-        const val = getCellValue(row, cIdx);
-        if (!val) return;
-        const upper = val.toUpperCase();
-        if (val.includes("@") && !rawEmail.includes("@")) {
-          rawEmail = val;
-        } else if (upper === "ACTIVE" || upper === "INACTIVE" || upper === "BUSY" || upper === "FREE") {
-          rawStatus = val;
-        } else if (/^\d{3,4}p$/i.test(val) || upper === "WEBINAR" || upper === "PRO") {
-          rawPoolType = val;
-        } else if (/^\d{4}-\d{2}-\d{2}$/.test(normalizeDateStr(val))) {
-          rawExpire = normalizeDateStr(val);
-        }
+        let rawEmail = getCellValue(row, pEmailCol);
+        let rawPoolType = pPoolTypeCol >= 0 ? getCellValue(row, pPoolTypeCol) : "";
+        let rawStatus = getCellValue(row, pStatusCol);
+        let rawExpire = normalizeDateStr(getCellValue(row, pExpireCol));
+
+        const cells = row?.c || [];
+        cells.forEach((_: any, cIdx: number) => {
+          if (cIdx === pAccIdCol) return;
+          const val = getCellValue(row, cIdx);
+          if (!val) return;
+          const upper = val.toUpperCase();
+          if (val.includes("@") && !rawEmail.includes("@")) {
+            rawEmail = val;
+          } else if (upper === "ACTIVE" || upper === "INACTIVE" || upper === "BUSY" || upper === "FREE") {
+            rawStatus = val;
+          } else if (/^\d{3,4}p$/i.test(val) || upper === "WEBINAR" || upper === "PRO") {
+            rawPoolType = val;
+          } else if (/^\d{4}-\d{2}-\d{2}$/.test(normalizeDateStr(val))) {
+            rawExpire = normalizeDateStr(val);
+          }
+        });
+
+        if (rawPoolType.length > 15) rawPoolType = defaultPoolType;
+
+        accounts[accId] = {
+          account_id: accId,
+          email: rawEmail,
+          pool_type: rawPoolType || defaultPoolType,
+          status: rawStatus,
+          expire_date: rawExpire,
+          classes: [],
+        };
+        accountLookupByLower[accId.toLowerCase()] = accId;
       });
+    };
 
-      if (rawPoolType.length > 15) rawPoolType = "100p";
-
-      accounts[accId] = {
-        account_id: accId,
-        email: rawEmail,
-        pool_type: rawPoolType || "100p",
-        status: rawStatus,
-        expire_date: rawExpire,
-        classes: [],
-      };
-    });
+    parsePoolTable(poolTable, "100p");
+    parsePoolTable(pool300Table, "300p");
 
     // =========================================================================
     // 2. PARSE MEETINGS DYNAMICALLY (EXACT ROW ID vs ZOOM ID SEPARATION)
@@ -270,13 +295,14 @@ export async function GET(request: Request) {
 
       const cells = row?.c || [];
       let mDate = normalizeDateStr(getCellValue(row, mDateCol));
-      let assignedAcc = getCellValue(row, mAccCol);
+      const rawAcc = getCellValue(row, mAccCol).trim();
+      let canonicalAcc = accountLookupByLower[rawAcc.toLowerCase()] || "";
 
-      if (!assignedAcc || !accounts[assignedAcc]) {
+      if (!canonicalAcc) {
         for (let i = 0; i < cells.length; i++) {
-          const v = getCellValue(row, i);
-          if (v && accounts[v]) {
-            assignedAcc = v;
+          const v = getCellValue(row, i).trim().toLowerCase();
+          if (v && accountLookupByLower[v]) {
+            canonicalAcc = accountLookupByLower[v];
             break;
           }
         }
@@ -291,8 +317,8 @@ export async function GET(request: Request) {
         }
       }
 
-      if (mDate === targetDate && assignedAcc && accounts[assignedAcc]) {
-        // 🎯 Start Time
+      if (mDate === targetDate && canonicalAcc && accounts[canonicalAcc]) {
+        // Start Time
         let mTime = mTimeCol >= 0 ? normalizeTimeStr(getCellValue(row, mTimeCol)) : "";
         if (!mTime) {
           for (let i = 0; i < cells.length; i++) {
@@ -307,7 +333,7 @@ export async function GET(request: Request) {
           }
         }
 
-        // 🎯 Duration
+        // Duration
         let mDuration = mDurCol >= 0 ? getCellValue(row, mDurCol) : "";
         if (!/^\d{2,3}$/.test(mDuration)) {
           for (let i = 4; i < cells.length; i++) {
@@ -320,7 +346,7 @@ export async function GET(request: Request) {
           }
         }
 
-        // 🎯 Status Detection
+        // Status Detection
         let mStatus = mStatusCol >= 0 ? getCellValue(row, mStatusCol).trim() : "";
         const rowStatuses: string[] = [];
         for (let i = 3; i < cells.length; i++) {
@@ -347,7 +373,7 @@ export async function GET(request: Request) {
           mStatus = rowStatuses[rowStatuses.length - 1];
         }
 
-        // 🎯 Separate meeting_id_row ("meet_...") vs numeric Zoom ID ("81234567890")
+        // Separate meeting_id_row ("meet_...") vs numeric Zoom ID ("81234567890")
         let rowIdVal = getCellValue(row, mRowIdCol);
         let zoomIdVal = getCellValue(row, mZoomIdCol);
 
@@ -360,7 +386,7 @@ export async function GET(request: Request) {
           }
         }
 
-        accounts[assignedAcc].classes.push({
+        accounts[canonicalAcc].classes.push({
           meeting_id_row: rowIdVal || zoomIdVal,
           teacher_id: getCellValue(row, mTeacherIdCol),
           topic: getCellValue(row, mTopicCol),
@@ -460,12 +486,19 @@ export async function GET(request: Request) {
       });
     });
 
-    return NextResponse.json({
-      success: true,
-      date: targetDate,
-      accounts,
-      teachers,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        date: targetDate,
+        accounts,
+        teachers,
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
+      }
+    );
   } catch (error: any) {
     console.error("Admin Pool API Error:", error);
     return NextResponse.json(
