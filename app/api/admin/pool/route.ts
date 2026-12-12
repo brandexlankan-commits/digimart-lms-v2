@@ -10,7 +10,7 @@ function getSriLankaToday(): string {
 }
 
 async function fetchSheetTable(sheetName: string) {
-  const url = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent(sheetName)}&nocache=${Date.now()}`;
+  const url = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent(sheetName)}&headers=1&nocache=${Date.now()}`;
   const res = await fetch(url, { cache: "no-store" });
   if (!res.ok) return { cols: [], rows: [] };
   const text = await res.text();
@@ -33,10 +33,10 @@ function formatTime12Hour(h24: number, min: number): string {
 function getCellValue(row: any, colIndex: number): string {
   if (colIndex < 0) return "";
   const cell = row?.c?.[colIndex];
-  if (!cell || cell.v === null || cell.v === undefined) return "";
+  if (!cell || (cell.v === null && !cell.f) || (cell.v === undefined && !cell.f)) return "";
 
   if (typeof cell.v === "string" && cell.v.startsWith("Date(")) {
-    const match = cell.v.match(/Date\((\d+),(\d+),(\d+)(?:,(\d+),(\d+),(\d+))?\)/);
+    const match = cell.v.match(/Date\((\d+),(\d+),(\d+)(?:,(\d+),(\d+)(?:,(\d+))?)?\)/);
     if (match) {
       const y = match[1];
       const m = String(Number(match[2]) + 1).padStart(2, "0");
@@ -44,7 +44,7 @@ function getCellValue(row: any, colIndex: number): string {
       if (y === "1899" && match[4] !== undefined) {
         return formatTime12Hour(Number(match[4]), Number(match[5] || 0));
       }
-      if (match[4] !== undefined && (Number(match[4]) > 0 || Number(match[5]) > 0)) {
+      if (match[4] !== undefined) {
         return `${y}-${m}-${d} ${formatTime12Hour(Number(match[4]), Number(match[5] || 0))}`;
       }
       return `${y}-${m}-${d}`;
@@ -73,11 +73,8 @@ function getCellValue(row: any, colIndex: number): string {
     return formatTime12Hour(h24, min);
   }
 
-  if (cell.f && typeof cell.f === "string") {
-    const fTrim = cell.f.trim();
-    if (/\d{1,2}:\d{2}\s*(AM|PM)/i.test(fTrim)) {
-      return fTrim;
-    }
+  if (cell.v === null || cell.v === undefined) {
+    return String(cell.f || "").trim();
   }
 
   return String(cell.v).trim();
@@ -200,7 +197,7 @@ function buildHeaderMap(cols: any[], rows: any[]) {
     return fallback;
   };
 
-  return { findCol, headerInFirstRow };
+  return { findCol, headerInFirstRow, map };
 }
 
 export async function GET(request: Request) {
@@ -277,18 +274,20 @@ export async function GET(request: Request) {
     parsePoolTable(pool300Table, "300p");
 
     // =========================================================================
-    // 2. PARSE MEETINGS DYNAMICALLY (EXACT ROW ID vs ZOOM ID SEPARATION)
+    // 2. PARSE MEETINGS DYNAMICALLY
     // =========================================================================
     const meetMeta = buildHeaderMap(meetingTable.cols, meetingTable.rows);
     const mRowIdCol = meetMeta.findCol(["meeting id row", "row id", "id"], 0);
     const mTeacherIdCol = meetMeta.findCol(["teacher id"], 1);
     const mTopicCol = meetMeta.findCol(["topic", "class name", "title"], 2);
-    const mZoomIdCol = meetMeta.findCol(["zoom id", "meeting id"], 3);
-    const mDateCol = meetMeta.findCol(["date", "meeting date", "start date"], 4);
-    const mTimeCol = meetMeta.findCol(["time", "start time"], -1);
-    const mDurCol = meetMeta.findCol(["duration", "mins"], -1);
-    const mAccCol = meetMeta.findCol(["assigned account", "account id", "zoom account"], 7);
-    const mStatusCol = meetMeta.findCol(["status"], -1);
+    const mZoomIdCol = meetMeta.findCol(["zoom id", "meeting id"], 5);
+    const mDateCol = meetMeta.findCol(["start time", "date", "meeting date", "start date"], 3);
+    const mTimeCol = meetMeta.findCol(["time", "start time"], 3);
+    const mDurCol = meetMeta.findCol(["duration", "mins"], 4);
+    const mAccCol = meetMeta.findCol(["assigned account", "account id", "zoom account"], 10);
+    const mStatusCol = meetMeta.findCol(["status"], 11);
+
+    const debugLastRows: any[] = [];
 
     meetingTable.rows.forEach((row: any, idx: number) => {
       if (meetMeta.headerInFirstRow && idx === 0) return;
@@ -298,6 +297,7 @@ export async function GET(request: Request) {
       const rawAcc = getCellValue(row, mAccCol).trim();
       let canonicalAcc = accountLookupByLower[rawAcc.toLowerCase()] || "";
 
+      // Scan all cells if account not found in primary column
       if (!canonicalAcc) {
         for (let i = 0; i < cells.length; i++) {
           const v = getCellValue(row, i).trim().toLowerCase();
@@ -307,6 +307,8 @@ export async function GET(request: Request) {
           }
         }
       }
+
+      // Scan all cells if date not valid YYYY-MM-DD in primary column
       if (!/^\d{4}-\d{2}-\d{2}$/.test(mDate)) {
         for (let i = 0; i < cells.length; i++) {
           const v = normalizeDateStr(getCellValue(row, i));
@@ -315,6 +317,17 @@ export async function GET(request: Request) {
             break;
           }
         }
+      }
+
+      if (idx >= meetingTable.rows.length - 5) {
+        debugLastRows.push({
+          idx,
+          mDate,
+          targetDate,
+          rawAcc,
+          canonicalAcc,
+          rawCells: cells.map((c: any) => (c ? { v: c.v, f: c.f } : null)),
+        });
       }
 
       if (mDate === targetDate && canonicalAcc && accounts[canonicalAcc]) {
@@ -373,7 +386,7 @@ export async function GET(request: Request) {
           mStatus = rowStatuses[rowStatuses.length - 1];
         }
 
-        // Separate meeting_id_row ("meet_...") vs numeric Zoom ID ("81234567890")
+        // Separate meeting_id_row ("meet_...") vs numeric Zoom ID
         let rowIdVal = getCellValue(row, mRowIdCol);
         let zoomIdVal = getCellValue(row, mZoomIdCol);
 
@@ -489,9 +502,15 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         success: true,
+        version: "v4-fixed",
         date: targetDate,
         accounts,
         teachers,
+        _debug: {
+          meetingHeaders: meetMeta.map,
+          totalMeetingRows: meetingTable.rows.length,
+          last5Rows: debugLastRows,
+        },
       },
       {
         headers: {
